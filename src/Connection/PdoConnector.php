@@ -44,12 +44,12 @@ final class PdoConnector
 
         try {
             $pdo = new Mysql($dsn, $option->username, $option->password, [
-                PDO::ATTR_ERRMODE                => PDO::ERRMODE_EXCEPTION,
-                PDO::ATTR_EMULATE_PREPARES       => false,
-                PDO::ATTR_STRINGIFY_FETCHES      => false,
-                PDO::ATTR_DEFAULT_FETCH_MODE     => PDO::FETCH_ASSOC,
-                PDO::ATTR_TIMEOUT                => $option->connectTimeout,
-                Mysql::ATTR_MULTI_STATEMENTS     => false,
+                PDO::ATTR_ERRMODE            => PDO::ERRMODE_EXCEPTION,
+                PDO::ATTR_EMULATE_PREPARES   => false,
+                PDO::ATTR_STRINGIFY_FETCHES  => false,
+                PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+                PDO::ATTR_TIMEOUT            => $option->connectTimeout,
+                Mysql::ATTR_MULTI_STATEMENTS => false,
             ]);
 
             if (null !== $option->collation) {
@@ -60,7 +60,11 @@ final class PdoConnector
                 $pdo->exec("SET time_zone = '" . $option->timezone . "'");
             }
         } catch (PDOException $exception) {
-            throw new MysqlConnectionException('Connecting to MySQL failed: ' . $exception->getMessage(), 0, $exception);
+            throw new MysqlConnectionException(
+                'Connecting to MySQL failed: ' . $exception->getMessage(),
+                0,
+                $exception,
+            );
         }
 
         return $pdo;

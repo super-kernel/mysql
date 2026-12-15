@@ -13,15 +13,15 @@
         "super-kernel/attribute": "self.version",
         "super-kernel/config": "self.version",
         "super-kernel/contract": "self.version",
-        "super-kernel/pool": "self.version"
+        "super-kernel/pool": "self.version",
+        "super-kernel/reflector": "self.version"
     },
     "require-dev": {
         "friendsofphp/php-cs-fixer": "^3.95.27",
         "phpunit/phpunit": "^13.4.5",
         "super-kernel/annotator": "self.version",
         "super-kernel/context": "self.version",
-        "super-kernel/di": "self.version",
-        "super-kernel/reflector": "self.version"
+        "super-kernel/di": "self.version"
     },
     "autoload": {
         "psr-4": {

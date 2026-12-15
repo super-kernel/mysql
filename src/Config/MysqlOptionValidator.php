@@ -61,7 +61,10 @@ final class MysqlOptionValidator
 
         if (
             null !== $config->timezone
-            && 1 !== preg_match('/^(?:[+-][0-9]{2}:[0-9]{2}|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)$/', $config->timezone)
+            && 1 !== preg_match(
+                '/^(?:[+-][0-9]{2}:[0-9]{2}|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)$/',
+                $config->timezone,
+            )
         ) {
             throw new InvalidMysqlConfigurationException(
                 'The MySQL time zone must be an offset such as +08:00 or a zone name such as UTC.',

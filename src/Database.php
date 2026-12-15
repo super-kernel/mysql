@@ -20,9 +20,10 @@ use Throwable;
  * The current coroutine's connection to one configured MySQL server, used with SQL and its bindings.
  *
  * Bindings are a list for ? placeholders or a map for :name placeholders. A binding is null, a scalar, a
- * DateTimeInterface, which MySQL receives as its date and time, or a BackedEnum, which it receives as its value.
- * Rows are arrays keyed by column name, holding what MySQL returns: integers as int, DECIMAL, date, time, and JSON
- * columns as strings.
+ * DateTimeInterface, which MySQL receives as its date and time, or a BackedEnum, which it receives as its value. A
+ * bool goes as 1 or 0, and a float, which must be finite, as its shortest exact decimal.
+ * Rows are arrays keyed by column name, holding what MySQL returns: integers as int, FLOAT and DOUBLE as float,
+ * DECIMAL, date, time, and JSON columns as strings.
  */
 final class Database
 {

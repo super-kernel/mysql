@@ -35,9 +35,13 @@ final class QueryFailure
     public static function from(MysqlSession $session, PDOException $exception): MysqlQueryException
     {
         $information = $exception->errorInfo;
-        $sqlState = is_array($information) && is_string($information[0] ?? null)
-            ? $information[0]
-            : (string) $exception->getCode();
+        $code = $exception->getCode();
+        // PDO itself reports some failures, such as a commit without a transaction, without a SQLSTATE.
+        $sqlState = match (true) {
+            is_array($information) && is_string($information[0] ?? null) => $information[0],
+            is_string($code) && '' !== $code                             => $code,
+            default                                                      => 'HY000',
+        };
         $driverCode = is_array($information) && is_int($information[1] ?? null) ? $information[1] : null;
 
         // SQLSTATE class 08 reports connection exceptions.

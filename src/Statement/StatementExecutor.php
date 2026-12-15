@@ -18,10 +18,12 @@ use SuperKernel\Mysql\Session\MysqlSession;
 use function array_is_list;
 use function get_debug_type;
 use function is_bool;
+use function is_finite;
 use function is_float;
 use function is_int;
 use function is_string;
 use function sprintf;
+use function var_export;
 
 /**
  * Prepares and executes one statement on a session's connection with typed bindings.
@@ -33,7 +35,8 @@ final class StatementExecutor
     /**
      * @param array<array-key, mixed> $bindings A list for ? placeholders or a map for :name placeholders
      *
-     * @throws InvalidArgumentException When the bindings mix positional and named keys or hold an unsupported value
+     * @throws InvalidArgumentException When the bindings mix positional and named keys or hold an unsupported value,
+     *                                  such as INF or NAN
      * @throws LogicException           When the session has already finished
      * @throws MysqlConnectionException When the connection is not established
      * @throws MysqlQueryException      When preparing or executing the statement fails
@@ -53,28 +56,29 @@ final class StatementExecutor
                     );
                 }
 
-                $parameter = is_int($key) ? $key + 1 : $key;
-
-                match (true) {
-                    null === $value                     => $statement->bindValue($parameter, null, PDO::PARAM_NULL),
-                    is_bool($value)                     => $statement->bindValue($parameter, (int) $value, PDO::PARAM_INT),
-                    is_int($value)                      => $statement->bindValue($parameter, $value, PDO::PARAM_INT),
-                    is_float($value)                    => $statement->bindValue($parameter, (string) $value),
-                    is_string($value)                   => $statement->bindValue($parameter, $value),
-                    $value instanceof DateTimeInterface => $statement->bindValue(
-                        $parameter,
-                        $value->format('000000' === $value->format('u') ? 'Y-m-d H:i:s' : 'Y-m-d H:i:s.u'),
+                // A float goes as its shortest exact decimal; a string cast would keep only 14 significant digits.
+                $bound = match (true) {
+                    null === $value, is_int($value), is_string($value) => $value,
+                    is_bool($value)                                    => (int) $value,
+                    is_float($value) && is_finite($value)              => var_export($value, true),
+                    is_float($value)                                   => throw new InvalidArgumentException(
+                        'A MySQL binding must be a finite float; MySQL stores no INF or NAN.',
                     ),
-                    $value instanceof BackedEnum        => $statement->bindValue(
-                        $parameter,
-                        $value->value,
-                        is_int($value->value) ? PDO::PARAM_INT : PDO::PARAM_STR,
+                    $value instanceof DateTimeInterface => $value->format(
+                        '000000' === $value->format('u') ? 'Y-m-d H:i:s' : 'Y-m-d H:i:s.u',
                     ),
-                    default                             => throw new InvalidArgumentException(sprintf(
+                    $value instanceof BackedEnum => $value->value,
+                    default                      => throw new InvalidArgumentException(sprintf(
                         'A MySQL binding must be null, a scalar, a DateTimeInterface, or a BackedEnum; %s was given.',
                         get_debug_type($value),
                     )),
                 };
+
+                $statement->bindValue(is_int($key) ? $key + 1 : $key, $bound, match (true) {
+                    null === $bound => PDO::PARAM_NULL,
+                    is_int($bound)  => PDO::PARAM_INT,
+                    default         => PDO::PARAM_STR,
+                });
             }
 
             $statement->execute();

@@ -1,0 +1,176 @@
+<p align="right">
+  <strong>English</strong> | <a href="README.zh-CN.md">中文文档</a>
+</p>
+
+# SuperKernel MySQL
+
+`super-kernel/mysql` gives SuperKernel coroutines pooled MySQL connections, used with SQL and bound values or with entity classes that attributes map to tables.
+
+## Installation
+
+```bash
+composer require super-kernel/mysql
+```
+
+The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6.3`, which SKERNEL builds into the project's PHP; connections are borrowed inside coroutines that run with Swoole's socket hooks. It uses `super-kernel/pool` for pooling and `super-kernel/config` to find the configuration, and needs SKERNEL to build the project.
+
+## What it provides
+
+- Named connection settings declared as `MysqlConfig` items, one of them the default.
+- `MysqlFactory::get($name)`, which returns the current coroutine's `Database`: SQL with bound values, rows in native types, and nested transactions.
+- `EntityManager`, which finds, counts, saves, and deletes objects mapped by the `Table`, `Column`, and `Id` attributes, and turns the rows of any SQL into such objects.
+- One pool per configuration item, with the limits and policies of its `PoolOption`; a clean connection serves the next coroutine.
+- Rollback of a transaction left open, and retirement of a connection that lost its link or was used natively, when its coroutine ends.
+- Validation of host, port, database, credentials, charset, collation, time zone, timeout, and pool limits before any connection is opened.
+
+It does not provide:
+
+- a query builder, schema migrations, or database servers other than MySQL;
+- relations, lazy loading, composite keys, or inheritance between entities;
+- read/write splitting, replicas, or failover;
+- a static proxy;
+- several statements in one call, or emulated prepared statements;
+- sharing of a database between coroutines, processes, or threads.
+
+## Quick start
+
+In an application created from `super-kernel/skeleton` with `super-kernel/mysql` installed and MySQL serving the database `app` to the user `app` on `127.0.0.1:3306`, declare the connection. Save it as `src/Config/MysqlConfigurations.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace Src\Config;
+
+use SuperKernel\Attribute\Configuration;
+use SuperKernel\Contract\MultipleConfigInterface;
+use SuperKernel\Mysql\Config\MysqlConfig;
+use SuperKernel\Mysql\Factory\MysqlConnectionFactory;
+use SuperKernel\Pool\Capacity\CoroutineCapacity;
+use SuperKernel\Pool\Config\PoolOption;
+
+#[Configuration(MysqlConfig::class)]
+final class MysqlConfigurations implements MultipleConfigInterface
+{
+    #[Configuration]
+    public function primary(): MysqlConfig
+    {
+        return new MysqlConfig(
+            poolOption: new PoolOption(
+                factory: new MysqlConnectionFactory(),
+                capacity: new CoroutineCapacity(8),
+                maxConnections: 8,
+            ),
+            host: '127.0.0.1',
+            port: 3306,
+            database: 'app',
+            username: 'app',
+            password: 'secret',
+        );
+    }
+}
+```
+
+Map a table to a class. Save it as `src/Entity/Note.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+namespace Src\Entity;
+
+use SuperKernel\Mysql\Attribute\Column;
+use SuperKernel\Mysql\Attribute\Id;
+use SuperKernel\Mysql\Attribute\Table;
+
+#[Table('notes')]
+final class Note
+{
+    #[Id]
+    #[Column]
+    public ?int $id = null;
+
+    #[Column]
+    public string $text;
+}
+```
+
+Use both inside a coroutine. Save the script as `bin/notes.php`:
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use Src\Entity\Note;
+use SuperKernel\Context\ApplicationContext;
+use SuperKernel\Mysql\EntityManager;
+use SuperKernel\Mysql\Factory\MysqlFactory;
+use SuperKernel\Mysql\Pool\MysqlPool;
+
+use function Swoole\Coroutine\run;
+
+require dirname(__DIR__) . '/vendor/autoload.php';
+
+run(static function (): void {
+    $container = ApplicationContext::getContainer();
+    $database = $container->get(MysqlFactory::class)->get();
+    $database->execute('CREATE TABLE IF NOT EXISTS notes (id INT AUTO_INCREMENT PRIMARY KEY, text VARCHAR(200) NOT NULL)');
+
+    $note = new Note();
+    $note->text = 'Hello from MySQL';
+    $container->get(EntityManager::class)->save($note);
+
+    echo $database->scalar('SELECT text FROM notes WHERE id = ?', [$note->id]), PHP_EOL;
+
+    $container->get(MysqlPool::class)->close();
+});
+```
+
+Build the project and run the script:
+
+```bash
+skernel build
+php bin/notes.php
+```
+
+It prints `Hello from MySQL`.
+
+## Public surface
+
+| Name | Kind | Purpose |
+| --- | --- | --- |
+| `SuperKernel\Attribute\Configuration` | Attribute | Declares the `MysqlConfig` source class and marks each method that returns an item, with `default: true` for the default. |
+| `SuperKernel\Contract\MultipleConfigInterface` | Interface | Implemented by the source class whose methods return named items. |
+| `SuperKernel\Mysql\Config\MysqlConfig` | Class | One server's pool option, host, port, database, credentials, charset, collation, time zone, and connect timeout. |
+| `SuperKernel\Mysql\Factory\MysqlConnectionFactory` | Class | The connection factory to put in each item's `PoolOption`. |
+| `SuperKernel\Mysql\Factory\MysqlFactory` | Class | `get($name)` returns the coroutine's `Database` for an item. |
+| `SuperKernel\Mysql\Database` | Class | `select()`, `selectOne()`, `scalar()`, `execute()`, `lastInsertId()`, `transaction()`, and `pdo()` on the coroutine's connection. |
+| `SuperKernel\Mysql\EntityManager` | Class | `find()`, `findOneBy()`, `findBy()`, `count()`, `query()`, `save()`, `insert()`, `update()`, and `delete()` for entities. |
+| `SuperKernel\Mysql\Attribute\Table` | Attribute | Maps an entity class to a table, and with `connection:` to a named item. |
+| `SuperKernel\Mysql\Attribute\Column` | Attribute | Maps a property to a column, named after the property unless a name is given. |
+| `SuperKernel\Mysql\Attribute\Id` | Attribute | Marks the id column; `generated: false` declares an id that MySQL does not generate. |
+| `SuperKernel\Mysql\Pool\MysqlPool` | Class | Owns the pools; `close()` shuts every pool down. |
+| `SuperKernel\Mysql\Config\MysqlOptionLoader` | Class | `get($name)` returns a validated configuration item. |
+| `SuperKernel\Mysql\Exception\MysqlQueryException` | Exception | Reports a failed statement with its `sqlState` and MySQL error number in `driverCode`. |
+
+## Behavior to know
+
+- Databases are borrowed only inside a coroutine; elsewhere `get()` raises `SuperKernel\Pool\Exception\PoolException` with `MySQL connection acquisition requires an active Swoole coroutine.` No connection is opened before the first `get()`.
+- PDO waits for MySQL without blocking only through Swoole's socket hooks. `Swoole\Coroutine\run()` enables them, but a Swoole server starts its workers without them unless its settings say otherwise: add `Swoole\Constant::OPTION_HOOK_FLAGS => SWOOLE_HOOK_ALL` to the `settings()` of your `SwooleServerConfigInterface`. Without the TCP hook, or the Unix socket hook for `localhost`, connecting raises `SuperKernel\Mysql\Exception\MysqlConnectionException` with a message that starts `A coroutine can use MySQL only with Swoole's socket hooks`.
+- A coroutine holds one `Database`, and so one connection, per item until it ends; a clean connection then returns to the pool. A transaction left open is rolled back by closing its connection, as is a connection that lost its link or whose `pdo()` was taken. Keep a `Database` in its coroutine: after that coroutine ends, using it raises `LogicException` with `The MySQL session has already finished.`
+- What SQL leaves in a session, such as user variables, `SET SESSION` values, temporary tables, and locks, stays with the connection for the coroutines that borrow it next; undo it before the coroutine ends, or change the session through `pdo()`, which retires the connection.
+- MySQL prepares every statement, one per call. Bindings are a list for `?` or a map for `:name` of `null`, scalars, `DateTimeInterface` values, sent as their local date and time, and `BackedEnum` cases, sent as their values. Rows hold integers and floats natively, and DECIMAL, date and time, and JSON columns as strings. `execute()` returns the number of rows that changed. A failed statement raises `MysqlQueryException`.
+- `save()` inserts an entity whose generated id is null or not initialized, which then receives its AUTO_INCREMENT value, and updates any other; an id that MySQL does not generate needs `#[Id(generated: false)]`, `insert()`, and `update()`. Entity operations use the coroutine's database of their item and so share its transaction. An invalid mapping raises `SuperKernel\Mysql\Exception\EntityMappingException` when the class is first used.
+- An unknown name raises `SuperKernel\Config\Exception\ConfigurationNotFoundException` with `No MySQL configuration item is registered for this name.`; invalid settings raise `SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException`, for example `The MySQL TCP port must be between 1 and 65535.`, before a pool is created.
+- After `MysqlPool::close()`, which runs inside a coroutine, every borrow raises `The MySQL pool is closed.` Configuration items are found in the build metadata: run `skernel build` again after adding, removing, or changing them, or start with `skernel run`, which builds first.
+
+## Documentation
+
+The developer documentation covers configuration items, SQL and bindings, transactions, entity mapping, connection reuse, socket hooks in servers, the error messages, and what not to do: [SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/components/mysql.md).
+
+## License
+
+Released under the MIT License. See [LICENSE](LICENSE).

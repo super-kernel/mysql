@@ -1,0 +1,73 @@
+<?php
+
+declare(strict_types=1);
+
+namespace SuperKernel\Mysql\Tests\Unit;
+
+use PHPUnit\Framework\TestCase;
+use stdClass;
+use SuperKernel\Config\Exception\ConfigurationNotFoundException;
+use SuperKernel\Mysql\Config\MysqlOptionLoader;
+use SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException;
+use SuperKernel\Mysql\Tests\Fixture\ConfigurationRegistry;
+use SuperKernel\Mysql\Tests\Fixture\MysqlOptions;
+
+final class MysqlOptionLoaderTest extends TestCase
+{
+    public function testReturnsEachNamedItemUnchanged(): void
+    {
+        $primary = MysqlOptions::create();
+        $archive = MysqlOptions::create(database: 'archive');
+        $loader = new MysqlOptionLoader(new ConfigurationRegistry([
+            'primary' => $primary,
+            'archive' => $archive,
+        ]));
+
+        self::assertSame($primary, $loader->get());
+        self::assertSame($primary, $loader->get('primary'));
+        self::assertSame($archive, $loader->get('archive'));
+    }
+
+    public function testAnUnknownNameIsNotFound(): void
+    {
+        $loader = new MysqlOptionLoader(new ConfigurationRegistry([
+            'primary' => MysqlOptions::create(),
+        ]));
+
+        $this->expectException(ConfigurationNotFoundException::class);
+        $this->expectExceptionMessageIs('No MySQL configuration item is registered for this name.');
+
+        $loader->get('missing');
+    }
+
+    public function testAnItemOfAnotherClassIsRejected(): void
+    {
+        $loader = new MysqlOptionLoader(new ConfigurationRegistry([
+            'primary' => new stdClass(),
+        ]));
+
+        $this->expectException(InvalidMysqlConfigurationException::class);
+        $this->expectExceptionMessageIs('The MySQL configuration item must be a MysqlConfig.');
+
+        $loader->get();
+    }
+
+    public function testAnInvalidItemIsRejectedOnEveryRequest(): void
+    {
+        $loader = new MysqlOptionLoader(new ConfigurationRegistry([
+            'primary' => MysqlOptions::create(port: 0),
+        ]));
+
+        foreach ([
+            1,
+            2,
+        ] as $request) {
+            try {
+                $loader->get();
+                self::fail('Request ' . $request . ' must reject the invalid port.');
+            } catch (InvalidMysqlConfigurationException $exception) {
+                self::assertSame('The MySQL TCP port must be between 1 and 65535.', $exception->getMessage());
+            }
+        }
+    }
+}

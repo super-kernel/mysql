@@ -10,7 +10,8 @@ use Throwable;
 final class MysqlQueryException extends MysqlException
 {
     /**
-     * @param string   $sqlState   The five-character SQLSTATE, such as 23000 for a constraint violation
+     * @param string   $sqlState   The five-character SQLSTATE, such as 23000 for a constraint violation, or the general
+     *                             HY000 when the failure reports none
      * @param int|null $driverCode The MySQL error number, such as 1062 for a duplicate key, when the driver reports one
      */
     public function __construct(
