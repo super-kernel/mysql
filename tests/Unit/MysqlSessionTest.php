@@ -76,6 +76,7 @@ final class MysqlSessionTest extends TestCase
         self::assertSame([], $pool->released);
     }
 
+    /** @throws Throwable When finishing fails with anything but the injected discard failure */
     public function testPropagatesAFailedDiscard(): void
     {
         $pool = new RecordingPool(new MysqlConnection(MysqlOptions::create()));

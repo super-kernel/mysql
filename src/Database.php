@@ -31,10 +31,10 @@ use Throwable;
  * statements, savepoints, and commits of that transaction raise a MysqlQueryException with SQLSTATE 25000 until it is
  * rolled back to where it began, so that none of them runs outside it.
  */
-final class Database
+final readonly class Database
 {
     /** @internal MysqlFactory::get() provides the database of the current coroutine. */
-    public function __construct(private readonly MysqlSession $session)
+    public function __construct(private MysqlSession $session)
     {
     }
 

@@ -41,9 +41,15 @@ use const JSON_UNESCAPED_UNICODE;
 final class ColumnValues
 {
     /**
+     * The is_string() check keeps the integer cast away from values that cannot be cast, and the arm that refuses a
+     * missing enum class narrows it for the arms after it.
+     *
      * @param DateTimeZone $timeZone The zone in which MySQL's date and time text is read
      *
      * @throws EntityMappingException When the property cannot hold the column's value
+     *
+     * @noinspection PhpConditionCheckedByNextConditionInspection
+     * @noinspection PhpDuplicateMatchArmBodyInspection
      */
     public static function toProperty(ColumnMetadata $column, mixed $value, DateTimeZone $timeZone): mixed
     {
@@ -116,11 +122,16 @@ final class ColumnValues
 
     /**
      * Check a non-null criterion against its column's type, converting only where that is exact, so that MySQL never
-     * converts it before comparing, as it would compare text with the number 0 as a number.
+     * converts it before comparing, as it would compare text with the number 0 as a number. The is_string() check
+     * keeps the integer cast away from values that cannot be cast, such as objects, and the arm that refuses a missing
+     * enum class narrows it for the arms after it.
      *
      * @return mixed The value to bind
      *
      * @throws InvalidArgumentException When the value does not suit the column
+     *
+     * @noinspection PhpConditionCheckedByNextConditionInspection
+     * @noinspection PhpDuplicateMatchArmBodyInspection
      */
     public static function toCriterion(ColumnMetadata $column, mixed $value): mixed
     {
@@ -135,11 +146,10 @@ final class ColumnValues
             ColumnType::Boolean  => is_bool($value) ? $value : null,
             ColumnType::DateTime => $value instanceof DateTimeInterface ? $value : null,
             ColumnType::Enum     => match (true) {
-                null === $column->enum                     => null,
-                $value instanceof $column->enum            => $value,
-                $column->integerEnum && is_int($value)     => $column->enum::tryFrom($value),
-                !$column->integerEnum && is_string($value) => $column->enum::tryFrom($value),
-                default                                    => null,
+                null === $column->enum                                      => null,
+                $value instanceof $column->enum                             => $value,
+                ($column->integerEnum ? is_int($value) : is_string($value)) => $column->enum::tryFrom($value),
+                default                                                     => null,
             },
             ColumnType::Json => null,
         };

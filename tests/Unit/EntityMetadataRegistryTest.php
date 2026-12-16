@@ -6,6 +6,7 @@ namespace SuperKernel\Mysql\Tests\Unit;
 
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use ReflectionException;
 use SuperKernel\Mysql\Attribute\Table;
 use SuperKernel\Mysql\Constants\ColumnType;
 use SuperKernel\Mysql\Exception\EntityMappingException;
@@ -178,5 +179,21 @@ final class EntityMetadataRegistryTest extends TestCase
         $this->expectExceptionMessageIs($message);
 
         new EntityMetadataRegistry(new Reflector())->get($class);
+    }
+
+    public function testRejectsAClassThatDoesNotExist(): void
+    {
+        $class = 'SuperKernel\Mysql\Tests\Fixture\Mapping\Missing';
+
+        try {
+            new EntityMetadataRegistry(new Reflector())->get($class);
+            self::fail('A class that does not exist is not an entity.');
+        } catch (EntityMappingException $exception) {
+            self::assertSame(
+                $class . ' is not an entity: Class "' . $class . '" does not exist',
+                $exception->getMessage(),
+            );
+            self::assertInstanceOf(ReflectionException::class, $exception->getPrevious());
+        }
     }
 }

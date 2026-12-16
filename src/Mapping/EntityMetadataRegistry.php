@@ -8,6 +8,8 @@ use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
 use InvalidArgumentException;
+use ReflectionAttribute;
+use ReflectionException;
 use ReflectionNamedType;
 use ReflectionProperty;
 use SuperKernel\Contract\ReflectorInterface;
@@ -47,6 +49,12 @@ final class EntityMetadataRegistry
 
         try {
             $metadata = $this->read($class);
+        } catch (ReflectionException $exception) {
+            throw new EntityMappingException(sprintf(
+                '%s is not an entity: %s',
+                $class,
+                $exception->getMessage(),
+            ), 0, $exception);
         } catch (InvalidArgumentException $exception) {
             // The mapping attributes check their arguments when they are created.
             throw new EntityMappingException(sprintf(
@@ -63,10 +71,12 @@ final class EntityMetadataRegistry
      * @param class-string $class
      *
      * @throws EntityMappingException When the class is not an entity or its mapping is invalid
+     * @throws ReflectionException    When the class does not exist
      */
     private function read(string $class): EntityMetadata
     {
         $reflection = $this->reflector->reflectClass($class);
+        /** @var list<ReflectionAttribute<Table>> $tables */
         $tables = $reflection->getAttributes(Table::class);
 
         if ([] === $tables) {
@@ -84,7 +94,9 @@ final class EntityMetadataRegistry
         $generated = false;
 
         foreach ($reflection->getProperties() as $property) {
+            /** @var list<ReflectionAttribute<Column>> $columnAttributes */
             $columnAttributes = $property->getAttributes(Column::class);
+            /** @var list<ReflectionAttribute<Id>> $idAttributes */
             $idAttributes = $property->getAttributes(Id::class);
             $location = $class . '::$' . $property->getName();
 
@@ -138,7 +150,14 @@ final class EntityMetadataRegistry
         return new EntityMetadata($reflection, $table->name, $table->connection, $id, $generated, $columns);
     }
 
-    /** @throws EntityMappingException When the property cannot be a column */
+    /**
+     * An enum type reaches reflectEnum() only as a backed enum that exists, so reflecting it cannot fail.
+     *
+     * @throws EntityMappingException When the property cannot be a column
+     *
+     * @noinspection PhpUnhandledExceptionInspection
+     * @noinspection PhpDocMissingThrowsInspection
+     */
     private function column(ReflectionProperty $property, Column $attribute, string $location): ColumnMetadata
     {
         if ($property->isStatic()) {

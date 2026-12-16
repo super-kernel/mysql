@@ -437,7 +437,7 @@ final class DatabaseTest extends CoroutineTestCase
     /** @throws Throwable When a statement fails */
     public function testAppliesTheCharsetCollationAndTimeZone(): void
     {
-        $config = MysqlServer::config(collation: 'utf8mb4_unicode_ci', timezone: '+08:00');
+        $config = MysqlServer::config(timezone: '+08:00', collation: 'utf8mb4_unicode_ci');
 
         $this->withDatabase(static function (Database $database): void {
             self::assertSame([

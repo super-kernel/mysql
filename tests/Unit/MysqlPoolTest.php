@@ -234,7 +234,6 @@ final class MysqlPoolTest extends CoroutineTestCase
     /** @throws Throwable When borrowing fails otherwise */
     public function testAPoolOptionServesOneItem(): void
     {
-        $owner = new MysqlPool();
         $poolOption = new PoolOption(new FailingConnectionFactory(), new CoroutineCapacity(1), 1);
         $first = new MysqlConfig($poolOption);
         $second = new MysqlConfig($poolOption, port: 2);
@@ -242,7 +241,9 @@ final class MysqlPoolTest extends CoroutineTestCase
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIs('A pool option cannot be reused with another MySQL configuration item.');
 
-        $this->runCoroutine(static function () use ($owner, $first, $second): void {
+        $this->runCoroutine(static function () use ($first, $second): void {
+            $owner = new MysqlPool();
+
             try {
                 $owner->get($first);
                 self::fail('The factory cannot create a connection.');
@@ -282,9 +283,8 @@ final class MysqlPoolTest extends CoroutineTestCase
     /** @throws Throwable When borrowing fails otherwise */
     public function testRefusesToConnectWithoutTheSocketHookOfTheHost(): void
     {
-        $owner = new MysqlPool();
-
-        $this->runCoroutine(static function () use ($owner): void {
+        $this->runCoroutine(static function (): void {
+            $owner = new MysqlPool();
             $flags = Runtime::getHookFlags();
 
             try {

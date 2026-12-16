@@ -7,12 +7,13 @@ namespace SuperKernel\Mysql\Tests\Unit;
 use InvalidArgumentException;
 use LogicException;
 use PHPUnit\Framework\TestCase;
-use SuperKernel\Mysql\Connection\MysqlConnection;
 use SuperKernel\Mysql\Factory\MysqlConnectionFactory;
 use SuperKernel\Mysql\Tests\Fixture\MysqlOptions;
+use Throwable;
 
 final class MysqlConnectionFactoryTest extends TestCase
 {
+    /** @throws Throwable When checking the unopened connection fails */
     public function testCreatesUnopenedConnectionsForTheBoundItem(): void
     {
         $option = MysqlOptions::create(port: 1);
@@ -22,7 +23,6 @@ final class MysqlConnectionFactoryTest extends TestCase
 
         $connection = $factory->create();
 
-        self::assertInstanceOf(MysqlConnection::class, $connection);
         self::assertNotSame($connection, $factory->create());
         self::assertFalse($connection->isHealthy(), 'Creating a connection opens nothing.');
     }
