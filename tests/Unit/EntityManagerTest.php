@@ -15,6 +15,7 @@ use SuperKernel\Mysql\Tests\Fixture\ConfigurationRegistry;
 use SuperKernel\Mysql\Tests\Fixture\Entity\Member;
 use SuperKernel\Mysql\Tests\Fixture\Entity\Setting;
 use SuperKernel\Mysql\Tests\Fixture\Mapping\NotAnEntity;
+use SuperKernel\Mysql\Tests\Fixture\Mapping\PromotedReadonlyId;
 use SuperKernel\Reflector\Reflector;
 use Throwable;
 
@@ -76,6 +77,18 @@ final class EntityManagerTest extends TestCase
         $this->expectExceptionMessageIs(Member::class . '::$joinedAt must be initialized before its row is written.');
 
         $this->entities()->insert($member);
+    }
+
+    /** @throws Throwable When inserting fails otherwise */
+    public function testRefusesAReadonlyGeneratedIdThatAlreadyHoldsNullBeforeInserting(): void
+    {
+        $this->expectException(EntityMappingException::class);
+        $this->expectExceptionMessageIs(
+            PromotedReadonlyId::class . '::$id is a readonly generated id that already holds null; leave it'
+            . ' uninitialized until insert().',
+        );
+
+        $this->entities()->insert(new PromotedReadonlyId());
     }
 
     /** Builds a manager whose items are absent, so any borrowing fails visibly. */

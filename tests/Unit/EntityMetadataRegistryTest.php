@@ -17,6 +17,7 @@ use SuperKernel\Mysql\Tests\Fixture\Entity\MemberStatus;
 use SuperKernel\Mysql\Tests\Fixture\Entity\Setting;
 use SuperKernel\Mysql\Tests\Fixture\Mapping\AbstractEntity;
 use SuperKernel\Mysql\Tests\Fixture\Mapping\DuplicateColumn;
+use SuperKernel\Mysql\Tests\Fixture\Mapping\EmptyTableName;
 use SuperKernel\Mysql\Tests\Fixture\Mapping\EntityWithoutId;
 use SuperKernel\Mysql\Tests\Fixture\Mapping\EntityWithTwoIds;
 use SuperKernel\Mysql\Tests\Fixture\Mapping\GeneratedFloatId;
@@ -157,6 +158,11 @@ final class EntityMetadataRegistryTest extends TestCase
         yield 'generated float id' => [
             GeneratedFloatId::class,
             GeneratedFloatId::class . '::$id is a generated id, which must be an int or a string.',
+        ];
+        yield 'invalid attribute argument' => [
+            EmptyTableName::class,
+            EmptyTableName::class . ' declares a mapping attribute with an invalid argument: Table name must be'
+            . ' non-empty and contain no NUL bytes.',
         ];
         yield 'generated id with a default' => [
             GeneratedIdWithDefault::class,

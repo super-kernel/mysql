@@ -15,6 +15,7 @@ use SuperKernel\Mysql\Mapping\EntityMetadataRegistry;
 use SuperKernel\Mysql\Mapping\EntitySql;
 use SuperKernel\Mysql\Mapping\EntityValues;
 use Throwable;
+use WeakMap;
 
 use function sprintf;
 
@@ -23,16 +24,24 @@ use function sprintf;
  *
  * Every operation uses the current coroutine's Database of the entity's configuration item, so it takes part in the
  * transaction that is active there. Criteria are values keyed by property name: a value matches with =, null with
- * IS NULL, and a list with IN. Orders are ASC or DESC keyed by property name.
+ * IS NULL, and a list with IN; each value must suit its column, as an int an integer column, so that MySQL compares
+ * without converting. Orders are ASC or DESC keyed by property name.
+ *
+ * Dates are read in the zone of the entity's Database. A JSON column maps to an array, so an empty JSON object, or one
+ * whose keys are consecutive integers from 0, reads as a list, and an integer beyond PHP's range is refused.
  */
 #[Provider(EntityManager::class)]
 final readonly class EntityManager
 {
     private EntityMetadataRegistry $metadata;
 
+    /** @var WeakMap<object, true> Entities read from rows that lacked some of their columns */
+    private WeakMap $partial;
+
     public function __construct(private MysqlFactory $mysql, ReflectorInterface $reflector)
     {
         $this->metadata = new EntityMetadataRegistry($reflector);
+        $this->partial = new WeakMap();
     }
 
     /**
@@ -42,8 +51,9 @@ final readonly class EntityManager
      *
      * @return T|null The entity whose id is the given one, or null when there is none
      *
-     * @throws EntityMappingException When the class is not a valid entity or a row cannot be hydrated
-     * @throws Throwable              When acquiring the database or running the query fails
+     * @throws EntityMappingException   When the class is not a valid entity or a row cannot be hydrated
+     * @throws InvalidArgumentException When the id does not suit the id column
+     * @throws Throwable                When acquiring the database or running the query fails
      */
     public function find(string $class, int|string $id): ?object
     {
@@ -61,9 +71,10 @@ final readonly class EntityManager
      *
      * @return T|null The first matching entity, or null when none matches
      *
-     * @throws EntityMappingException When the class is not a valid entity, a criterion is invalid, or a row cannot be
-     *                                hydrated
-     * @throws Throwable              When acquiring the database or running the query fails
+     * @throws EntityMappingException   When the class is not a valid entity, a criterion names no column, or a row
+     *                                  cannot be hydrated
+     * @throws InvalidArgumentException When a criterion does not suit its column, or an order direction is invalid
+     * @throws Throwable                When acquiring the database or running the query fails
      */
     public function findOneBy(string $class, array $criteria, array $orderBy = []): ?object
     {
@@ -79,9 +90,10 @@ final readonly class EntityManager
      *
      * @return list<T> Every matching entity
      *
-     * @throws EntityMappingException   When the class is not a valid entity, a criterion is invalid, or a row cannot
-     *                                  be hydrated
-     * @throws InvalidArgumentException When an order direction, the limit, or the offset is invalid
+     * @throws EntityMappingException   When the class is not a valid entity, a criterion names no column, or a row
+     *                                  cannot be hydrated
+     * @throws InvalidArgumentException When a criterion does not suit its column, or an order direction, the limit, or
+     *                                  the offset is invalid
      * @throws Throwable                When acquiring the database or running the query fails
      */
     public function findBy(
@@ -103,8 +115,9 @@ final readonly class EntityManager
      *
      * @return int The number of matching rows
      *
-     * @throws EntityMappingException When the class is not a valid entity or a criterion is invalid
-     * @throws Throwable              When acquiring the database or running the query fails
+     * @throws EntityMappingException   When the class is not a valid entity or a criterion names no column
+     * @throws InvalidArgumentException When a criterion does not suit its column
+     * @throws Throwable                When acquiring the database or running the query fails
      */
     public function count(string $class, array $criteria = []): int
     {
@@ -116,7 +129,8 @@ final readonly class EntityManager
 
     /**
      * Run SQL on the entity's database and hydrate each row into an entity. Columns that the class maps are set;
-     * properties whose column the row lacks keep their default or stay uninitialized.
+     * properties whose column the row lacks keep their default or stay uninitialized, and such an entity cannot be
+     * updated, since that would overwrite the columns it lacks.
      *
      * @template T of object
      *
@@ -132,11 +146,17 @@ final readonly class EntityManager
     public function query(string $class, string $sql, array $bindings = []): array
     {
         $metadata = $this->metadata->get($class);
+        $database = $this->mysql->get($metadata->connection);
         $entities = [];
 
-        foreach ($this->mysql->get($metadata->connection)->select($sql, $bindings) as $row) {
+        foreach ($database->select($sql, $bindings) as $row) {
             /** @var T $entity */
-            $entity = EntityValues::hydrate($metadata, $row);
+            $entity = EntityValues::hydrate($metadata, $row, $database->timeZone());
+
+            if (!EntityValues::covers($metadata, $row)) {
+                $this->partial[$entity] = true;
+            }
+
             $entities[] = $entity;
         }
 
@@ -147,14 +167,26 @@ final readonly class EntityManager
      * Insert the entity's row. When its generated id is null or not initialized, MySQL generates it with
      * AUTO_INCREMENT and the entity receives it.
      *
-     * @throws EntityMappingException When the class is not a valid entity, a property is not initialized, or MySQL
-     *                                generated no AUTO_INCREMENT value for a generated id, after the row is inserted
+     * @throws EntityMappingException When the class is not a valid entity, a property is not initialized, a readonly
+     *                                generated id is already set, or MySQL generated no AUTO_INCREMENT value for a
+     *                                generated id, after the row is inserted
      * @throws Throwable              When acquiring the database or running the statement fails
      */
     public function insert(object $entity): void
     {
         $metadata = $this->metadata->get($entity::class);
+        $property = $metadata->id->property;
         $generate = $metadata->generated && null === EntityValues::identifier($metadata, $entity);
+
+        // A readonly id that holds null cannot receive the generated value, and the row would exist all the same.
+        if ($generate && $property->isReadOnly() && $property->isInitialized($entity)) {
+            throw new EntityMappingException(sprintf(
+                '%s::$%s is a readonly generated id that already holds null; leave it uninitialized until insert().',
+                $entity::class,
+                $property->getName(),
+            ));
+        }
+
         [$sql, $bindings] = EntitySql::insert($metadata, EntityValues::extract($metadata, $entity, !$generate));
         $database = $this->mysql->get($metadata->connection);
         $database->execute($sql, $bindings);
@@ -170,19 +202,27 @@ final readonly class EntityManager
                 ));
             }
 
-            $metadata->id->property->setValue($entity, ColumnValues::toProperty($metadata->id, $id));
+            $property->setValue($entity, ColumnValues::toProperty($metadata->id, $id, $database->timeZone()));
         }
     }
 
     /**
      * Update every column of the entity's row, found by its id.
      *
-     * @throws EntityMappingException When the class is not a valid entity, the entity has no id, or a property is not
-     *                                initialized
+     * @throws EntityMappingException When the class is not a valid entity, the entity has no id, it was read without
+     *                                all of its columns, or a property is not initialized
      * @throws Throwable              When acquiring the database or running the statement fails
      */
     public function update(object $entity): void
     {
+        if (isset($this->partial[$entity])) {
+            throw new EntityMappingException(sprintf(
+                'The %s was read without all of its columns, so updating it would overwrite the ones it lacks; read'
+                . ' it with find() or findBy() first.',
+                $entity::class,
+            ));
+        }
+
         $metadata = $this->metadata->get($entity::class);
         $id = EntityValues::identifier($metadata, $entity) ?? throw new EntityMappingException(sprintf(
             'The %s to update has no id.',
@@ -199,8 +239,8 @@ final readonly class EntityManager
     /**
      * Insert the entity when its generated id is null or not initialized, and update its row otherwise.
      *
-     * @throws EntityMappingException When the class is not a valid entity, its id is not generated, or a property is
-     *                                not initialized
+     * @throws EntityMappingException When the class is not a valid entity, its id is not generated, it was read
+     *                                without all of its columns, or a property is not initialized
      * @throws Throwable              When acquiring the database or running the statement fails
      */
     public function save(object $entity): void

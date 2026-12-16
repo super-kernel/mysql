@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SuperKernel\Mysql\Tests\Unit;
 
 use DateTimeImmutable;
+use DateTimeZone;
 use PHPUnit\Framework\TestCase;
 use ReflectionProperty;
 use SuperKernel\Mysql\Exception\EntityMappingException;
@@ -19,19 +20,22 @@ use SuperKernel\Reflector\Reflector;
 
 final class EntityValuesTest extends TestCase
 {
+    private const array FULL_ROW = [
+        'id'        => 7,
+        'name'      => 'Ada',
+        'score'     => 9.5,
+        'admin'     => 1,
+        'joined_at' => '2026-12-01 10:00:00.250000',
+        'status'    => 'blocked',
+        'level'     => 2,
+        'tags'      => '{"team": "core"}',
+    ];
+
     public function testHydratesAnEntityFromARowWithoutItsConstructor(): void
     {
         $member = EntityValues::hydrate($this->member(), [
-            'id'        => 7,
-            'name'      => 'Ada',
-            'score'     => 9.5,
-            'admin'     => 1,
-            'joined_at' => '2026-12-01 10:00:00.250000',
-            'status'    => 'blocked',
-            'level'     => 2,
-            'tags'      => '{"team": "core"}',
-            'extra'     => 'ignored',
-        ]);
+            'extra' => 'ignored',
+        ] + self::FULL_ROW, new DateTimeZone('UTC'));
 
         self::assertInstanceOf(Member::class, $member);
         self::assertSame(7, $member->id);
@@ -52,7 +56,7 @@ final class EntityValuesTest extends TestCase
         $member = EntityValues::hydrate($this->member(), [
             'id'   => 3,
             'name' => 'Grace',
-        ]);
+        ], new DateTimeZone('UTC'));
 
         self::assertInstanceOf(Member::class, $member);
         self::assertSame('Grace', $member->name);
@@ -61,12 +65,23 @@ final class EntityValuesTest extends TestCase
         self::assertFalse(new ReflectionProperty(Member::class, 'joinedAt')->isInitialized($member));
     }
 
+    public function testTellsWhetherARowHoldsEveryMappedColumn(): void
+    {
+        $metadata = $this->member();
+
+        self::assertTrue(EntityValues::covers($metadata, self::FULL_ROW));
+        self::assertFalse(EntityValues::covers($metadata, [
+            'id'   => 3,
+            'name' => 'Grace',
+        ]));
+    }
+
     public function testExtractsColumnValuesWithOrWithoutTheId(): void
     {
         $metadata = $this->member();
         $member = EntityValues::hydrate($metadata, [
             'id' => 7,
-        ]);
+        ], new DateTimeZone('UTC'));
         self::assertInstanceOf(Member::class, $member);
         $member->name = 'Ada';
         $member->joinedAt = new DateTimeImmutable('2026-12-01 10:00:00');
@@ -109,7 +124,7 @@ final class EntityValuesTest extends TestCase
         self::assertNull(EntityValues::identifier($notes, new ArchivedNote()));
         self::assertSame(7, EntityValues::identifier($metadata, EntityValues::hydrate($metadata, [
             'id' => 7,
-        ])));
+        ], new DateTimeZone('UTC'))));
     }
 
     private function member(): EntityMetadata

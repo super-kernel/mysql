@@ -6,8 +6,10 @@ namespace SuperKernel\Mysql\Tests\Integration;
 
 use Closure;
 use DateTimeImmutable;
+use InvalidArgumentException;
 use ReflectionProperty;
 use RuntimeException;
+use SuperKernel\Mysql\Config\MysqlConfig;
 use SuperKernel\Mysql\Config\MysqlOptionLoader;
 use SuperKernel\Mysql\Database;
 use SuperKernel\Mysql\EntityManager;
@@ -128,18 +130,126 @@ final class EntityManagerTest extends CoroutineTestCase
     public function testEntityWritesTakePartInTheCoroutineTransaction(): void
     {
         $this->withEntities(static function (EntityManager $entities, MysqlFactory $mysql): void {
+            $cause = new RuntimeException('roll back');
+
             try {
-                $mysql->get()->transaction(static function () use ($entities): never {
+                $mysql->get()->transaction(static function () use ($entities, $cause): never {
                     $entities->insert(self::member('Rolled back'));
 
-                    throw new RuntimeException('roll back');
+                    throw $cause;
                 });
-            } catch (RuntimeException) {
-                // The transaction ended with the failure.
+                self::fail('transaction() must rethrow the failure of its callback.');
+            } catch (RuntimeException $exception) {
+                self::assertSame($cause, $exception);
             }
 
             self::assertSame(0, $entities->count(Member::class));
         });
+    }
+
+    /** @throws Throwable When a statement or the pool fails */
+    public function testAnEntityReadWithoutAllItsColumnsIsNotUpdated(): void
+    {
+        $this->withEntities(static function (EntityManager $entities): void {
+            $ada = self::member('Ada');
+            $ada->admin = true;
+            $entities->insert($ada);
+            [$partial] = $entities->query(Member::class, 'SELECT id, name FROM members WHERE id = ?', [
+                $ada->id,
+            ]);
+            self::assertInstanceOf(Member::class, $partial);
+            $partial->name = 'Ada Lovelace';
+
+            try {
+                $entities->save($partial);
+                self::fail('Saving an entity read without all its columns must fail.');
+            } catch (EntityMappingException $exception) {
+                self::assertSame(
+                    'The ' . Member::class . ' was read without all of its columns, so updating it would overwrite the'
+                    . ' ones it lacks; read it with find() or findBy() first.',
+                    $exception->getMessage(),
+                );
+            }
+
+            self::assertTrue($entities->find(Member::class, $ada->id)?->admin);
+
+            $entities->delete($partial);
+
+            self::assertSame(0, $entities->count(Member::class));
+        });
+    }
+
+    /** @throws Throwable When a statement or the pool fails */
+    public function testCriteriaMatchOnlyWhatTheirColumnsHold(): void
+    {
+        $this->withEntities(static function (EntityManager $entities): void {
+            $entities->insert(self::member('Ada'));
+
+            // MySQL would compare the names as numbers with 0 and match every name that starts with a letter.
+            self::assertNull($entities->findOneBy(Member::class, [
+                'name' => 0,
+            ]));
+
+            try {
+                $entities->find(Member::class, '1abc');
+                self::fail('An id that MySQL would convert must be refused.');
+            } catch (InvalidArgumentException $exception) {
+                self::assertSame(
+                    'The criterion for ' . Member::class . '::$id must be an int or its digits; string was given.',
+                    $exception->getMessage(),
+                );
+            }
+        });
+    }
+
+    /** @throws Throwable When a statement or the pool fails */
+    public function testANullInAListMatchesRowsWithoutAValue(): void
+    {
+        $this->withEntities(static function (EntityManager $entities): void {
+            $ada = self::member('Ada');
+            $ada->points = 9.5;
+            $entities->insert($ada);
+            $entities->insert(self::member('Grace'));
+            $linus = self::member('Linus');
+            $linus->points = 1.5;
+            $entities->insert($linus);
+
+            self::assertSame([
+                'Ada',
+                'Grace',
+            ], self::names($entities->findBy(Member::class, [
+                'points' => [
+                    9.5,
+                    null,
+                ],
+            ], [
+                'id' => 'ASC',
+            ])));
+        });
+    }
+
+    /** @throws Throwable When a statement or the pool fails */
+    public function testExchangesDatesInTheTimeZoneOfTheItem(): void
+    {
+        $this->withEntities(static function (EntityManager $entities, MysqlFactory $mysql): void {
+            $member = self::member('Ada');
+            // 2025-12-01 10:00:00 UTC, which the item's zone writes as 18:00.
+            $member->joinedAt = new DateTimeImmutable('@1764583200');
+            $entities->insert($member);
+
+            self::assertSame('2025-12-01 18:00:00.000000', $mysql->get()->scalar(
+                'SELECT joined_at FROM members WHERE id = ?',
+                [
+                    $member->id,
+                ],
+            ));
+
+            $found = $entities->find(Member::class, $member->id);
+
+            self::assertInstanceOf(Member::class, $found);
+            self::assertSame(1764583200, $found->joinedAt->getTimestamp());
+            self::assertSame('+08:00', $found->joinedAt->getTimezone()->getName());
+        }, MysqlServer::config(timezone: '+08:00'));
     }
 
     /** @throws Throwable When a statement or the pool fails */
@@ -219,10 +329,10 @@ final class EntityManagerTest extends CoroutineTestCase
      *
      * @throws Throwable When the test or closing the pool fails
      */
-    private function withEntities(Closure $test): void
+    private function withEntities(Closure $test, ?MysqlConfig $primary = null): void
     {
         $registry = new ConfigurationRegistry([
-            'primary' => MysqlServer::config(),
+            'primary' => $primary ?? MysqlServer::config(),
             'archive' => MysqlServer::config(),
         ]);
         $pool = new MysqlPool();

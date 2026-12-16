@@ -60,6 +60,44 @@ final class EntitySqlTest extends TestCase
         ], [], null, null));
     }
 
+    public function testANullInAListMatchesNull(): void
+    {
+        self::assertSame([
+            'SELECT ' . self::COLUMNS . ' FROM `members` WHERE (`score` IN (?) OR `score` IS NULL) AND `id` IS NULL',
+            [
+                1.5,
+            ],
+        ], EntitySql::select($this->member(), [
+            'points' => [
+                1.5,
+                null,
+            ],
+            'id' => [
+                null,
+            ],
+        ], [], null, null));
+    }
+
+    public function testBindsEachCriterionAsItsColumnCompares(): void
+    {
+        self::assertSame([
+            'SELECT COUNT(*) FROM `members` WHERE `id` = ? AND `name` = ? AND `status` IN (?, ?)',
+            [
+                5,
+                '0',
+                MemberStatus::Blocked,
+                MemberStatus::Active,
+            ],
+        ], EntitySql::count($this->member(), [
+            'id'     => '5',
+            'name'   => 0,
+            'status' => [
+                'blocked',
+                MemberStatus::Active,
+            ],
+        ]));
+    }
+
     public function testOrdersLimitsAndSkipsRows(): void
     {
         self::assertSame([
@@ -111,6 +149,13 @@ final class EntitySqlTest extends TestCase
             ]),
             InvalidArgumentException::class,
             'The IN criterion for id must be a list.',
+        ];
+        yield 'text for an integer criterion' => [
+            static fn(EntityMetadata $metadata): array => EntitySql::count($metadata, [
+                'id' => '1abc',
+            ]),
+            InvalidArgumentException::class,
+            'The criterion for ' . Member::class . '::$id must be an int or its digits; string was given.',
         ];
         yield 'JSON criterion' => [
             static fn(EntityMetadata $metadata): array => EntitySql::count($metadata, [

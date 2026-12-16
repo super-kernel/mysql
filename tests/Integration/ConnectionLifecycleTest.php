@@ -11,6 +11,7 @@ use SuperKernel\Mysql\Exception\MysqlQueryException;
 use SuperKernel\Mysql\Pool\MysqlPool;
 use SuperKernel\Mysql\Tests\Support\CoroutineTestCase;
 use SuperKernel\Mysql\Tests\Support\MysqlServer;
+use SuperKernel\Pool\Constants\HealthCheckMode;
 use Swoole\Coroutine;
 use Throwable;
 
@@ -69,6 +70,8 @@ final class ConnectionLifecycleTest extends CoroutineTestCase
     public function testALostConnectionIsRetired(): void
     {
         $killer = MysqlServer::config();
+        // Without health checks, only the retirement of the session keeps the dead connection from being reused.
+        $config = MysqlServer::config(healthChecks: HealthCheckMode::Manual);
 
         $this->withPool(static function (MysqlPool $pool, MysqlConfig $config) use ($killer): void {
             $first = self::connectionOf($pool, $config, static function (
@@ -90,7 +93,7 @@ final class ConnectionLifecycleTest extends CoroutineTestCase
             });
 
             self::assertNotSame($first, self::connectionOf($pool, $config));
-        });
+        }, $config);
     }
 
     /**
@@ -132,9 +135,9 @@ final class ConnectionLifecycleTest extends CoroutineTestCase
      *
      * @throws Throwable When the test or closing the pool fails
      */
-    private function withPool(Closure $test): void
+    private function withPool(Closure $test, ?MysqlConfig $config = null): void
     {
-        $config = MysqlServer::config();
+        $config ??= MysqlServer::config();
         $pool = new MysqlPool();
 
         $this->runCoroutine(static function () use ($test, $pool, $config): void {

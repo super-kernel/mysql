@@ -13,7 +13,11 @@ use function str_contains;
 #[Attribute(Attribute::TARGET_CLASS)]
 final readonly class Table
 {
-    /** @param string|null $connection The name of the MySQL configuration item; null selects the default */
+    /**
+     * @param string|null $connection The name of the MySQL configuration item; null selects the default
+     *
+     * @throws InvalidArgumentException When the name, or a given connection, is empty or contains a NUL byte
+     */
     public function __construct(public string $name, public ?string $connection = null)
     {
         if ('' === $name || str_contains($name, "\0")) {

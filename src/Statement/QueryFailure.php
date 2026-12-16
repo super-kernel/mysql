@@ -15,7 +15,8 @@ use function is_string;
 use function str_starts_with;
 
 /**
- * Turns a PDO failure into a query exception, and retires the session when the failure lost the connection.
+ * Turns a PDO failure into a query exception, retiring the session when the failure lost the connection and marking
+ * its transaction lost when the server rolled it back.
  *
  * @internal
  */
@@ -47,6 +48,11 @@ final class QueryFailure
         // SQLSTATE class 08 reports connection exceptions.
         if (str_starts_with($sqlState, '08') || in_array($driverCode, self::LOST_CONNECTION_CODES, true)) {
             $session->retire();
+        }
+
+        // A deadlock rolls back the whole transaction, its savepoints included.
+        if ('40001' === $sqlState || 1213 === $driverCode) {
+            $session->loseTransaction();
         }
 
         return new MysqlQueryException($exception->getMessage(), $sqlState, $driverCode, $exception);

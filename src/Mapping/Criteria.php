@@ -10,6 +10,8 @@ use SuperKernel\Mysql\Exception\EntityMappingException;
 
 use function array_fill;
 use function array_is_list;
+use function array_key_first;
+use function array_keys;
 use function count;
 use function implode;
 use function is_array;
@@ -28,7 +30,7 @@ final class Criteria
      * @return array{string, list<mixed>} The clause, empty without criteria, and its bindings
      *
      * @throws EntityMappingException   When a criterion names an unmapped or a JSON property
-     * @throws InvalidArgumentException When an IN criterion is not a list
+     * @throws InvalidArgumentException When an IN criterion is not a list, or a value does not suit its column
      */
     public static function where(EntityMetadata $metadata, array $criteria): array
     {
@@ -49,20 +51,48 @@ final class Criteria
 
             if (null === $value) {
                 $conditions[] = $name . ' IS NULL';
-            } elseif (!is_array($value)) {
-                $conditions[] = $name . ' = ?';
-                $bindings[] = $value;
-            } elseif ([] === $value) {
-                $conditions[] = 'FALSE';
-            } elseif (!array_is_list($value)) {
-                throw new InvalidArgumentException(sprintf('The IN criterion for %s must be a list.', $property));
-            } else {
-                $conditions[] = $name . ' IN (' . implode(', ', array_fill(0, count($value), '?')) . ')';
 
-                foreach ($value as $item) {
+                continue;
+            }
+
+            if (!is_array($value)) {
+                $conditions[] = $name . ' = ?';
+                $bindings[] = ColumnValues::toCriterion($column, $value);
+
+                continue;
+            }
+
+            if (!array_is_list($value)) {
+                throw new InvalidArgumentException(sprintf('The IN criterion for %s must be a list.', $property));
+            }
+
+            // IN never matches NULL, so a null in the list becomes an IS NULL alternative.
+            $items = [];
+            $alternatives = [];
+
+            foreach ($value as $item) {
+                if (null === $item) {
+                    $alternatives[$name . ' IS NULL'] = true;
+                } else {
+                    $items[] = ColumnValues::toCriterion($column, $item);
+                }
+            }
+
+            if ([] !== $items) {
+                $alternatives = [
+                    $name . ' IN (' . implode(', ', array_fill(0, count($items), '?')) . ')' => true,
+                ] + $alternatives;
+
+                foreach ($items as $item) {
                     $bindings[] = $item;
                 }
             }
+
+            $conditions[] = match (count($alternatives)) {
+                0       => 'FALSE',
+                1       => array_key_first($alternatives),
+                default => '(' . implode(' OR ', array_keys($alternatives)) . ')',
+            };
         }
 
         return [

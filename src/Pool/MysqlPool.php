@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace SuperKernel\Mysql\Pool;
 
+use DateTimeZone;
 use InvalidArgumentException;
 use SuperKernel\Attribute\Provider;
 use SuperKernel\Mysql\Config\MysqlConfig;
 use SuperKernel\Mysql\Config\MysqlOptionValidator;
 use SuperKernel\Mysql\Connection\MysqlConnection;
+use SuperKernel\Mysql\Connection\SocketHook;
 use SuperKernel\Mysql\Database;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Factory\MysqlConnectionFactory;
@@ -19,6 +21,7 @@ use SuperKernel\Pool\Pool;
 use Swoole\Coroutine;
 use Throwable;
 
+use function date_default_timezone_get;
 use function spl_object_id;
 
 /** Owns configuration-specific pools and the database each coroutine holds for an item until it ends. */
@@ -84,6 +87,8 @@ final class MysqlPool
             }
 
             $pool = $this->pools[$key];
+            // An idle connection was established earlier, so borrowing it checks the hook that connecting checks.
+            SocketHook::assertEnabled($option);
             $connection = $pool->acquire();
 
             try {
@@ -92,7 +97,11 @@ final class MysqlPool
                 }
 
                 $this->acquisitionGuard->assertOpen();
-                $session = new MysqlSession($connection, $pool);
+                $session = new MysqlSession(
+                    $connection,
+                    $pool,
+                    new DateTimeZone($option->timezone ?? date_default_timezone_get()),
+                );
             } catch (Throwable $exception) {
                 try {
                     $pool->discard($connection);

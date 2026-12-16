@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SuperKernel\Mysql\Tests\Unit;
 
+use DateTimeZone;
 use PDOException;
 use PHPUnit\Framework\TestCase;
 use SuperKernel\Mysql\Connection\MysqlConnection;
@@ -45,6 +46,6 @@ final class QueryFailureTest extends TestCase
     {
         $pool = new RecordingPool(new MysqlConnection(MysqlOptions::create()));
 
-        return new MysqlSession($pool->connection, $pool);
+        return new MysqlSession($pool->connection, $pool, new DateTimeZone('UTC'));
     }
 }

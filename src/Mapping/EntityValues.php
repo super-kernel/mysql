@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SuperKernel\Mysql\Mapping;
 
+use DateTimeZone;
 use SuperKernel\Mysql\Exception\EntityMappingException;
 
 use function array_key_exists;
@@ -20,20 +21,40 @@ final class EntityValues
      * Create the entity without its constructor and set each property whose column the row holds.
      *
      * @param array<string, mixed> $row
+     * @param DateTimeZone         $timeZone The zone in which the row's dates are read
      *
      * @throws EntityMappingException When a property cannot hold its column's value
      */
-    public static function hydrate(EntityMetadata $metadata, array $row): object
+    public static function hydrate(EntityMetadata $metadata, array $row, DateTimeZone $timeZone): object
     {
         $entity = $metadata->class->newInstanceWithoutConstructor();
 
         foreach ($metadata->columns as $column) {
             if (array_key_exists($column->column, $row)) {
-                $column->property->setValue($entity, ColumnValues::toProperty($column, $row[$column->column]));
+                $column->property->setValue(
+                    $entity,
+                    ColumnValues::toProperty($column, $row[$column->column], $timeZone),
+                );
             }
         }
 
         return $entity;
+    }
+
+    /**
+     * @param array<string, mixed> $row
+     *
+     * @return bool Whether the row holds every column that the entity maps
+     */
+    public static function covers(EntityMetadata $metadata, array $row): bool
+    {
+        foreach ($metadata->columns as $column) {
+            if (!array_key_exists($column->column, $row)) {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     /**

@@ -17,7 +17,12 @@ use SuperKernel\Mysql\Pool\MysqlPool;
 use SuperKernel\Mysql\Tests\Fixture\Entity\MemberStatus;
 use SuperKernel\Mysql\Tests\Support\CoroutineTestCase;
 use SuperKernel\Mysql\Tests\Support\MysqlServer;
+use Swoole\Coroutine;
 use Throwable;
+
+use function ini_get;
+use function ini_set;
+use function range;
 
 use const INF;
 
@@ -180,6 +185,7 @@ final class DatabaseTest extends CoroutineTestCase
 
                     throw $cause;
                 });
+                self::fail('transaction() must rethrow the failure of its callback.');
             } catch (RuntimeException $exception) {
                 self::assertSame($cause, $exception);
             }
@@ -204,14 +210,18 @@ final class DatabaseTest extends CoroutineTestCase
                 $database->execute('INSERT INTO database_steps VALUES (1)');
                 self::assertSame(1, $database->transactionLevel());
 
+                $cause = new RuntimeException('undo the inner step');
+
                 try {
-                    $database->transaction(static function (Database $database): never {
+                    $database->transaction(static function (Database $database) use ($cause): never {
                         $database->execute('INSERT INTO database_steps VALUES (2)');
                         self::assertSame(2, $database->transactionLevel());
 
-                        throw new RuntimeException('undo the inner step');
+                        throw $cause;
                     });
-                } catch (RuntimeException) {
+                    self::fail('transaction() must rethrow the failure of its callback.');
+                } catch (RuntimeException $exception) {
+                    self::assertSame($cause, $exception);
                     self::assertSame(1, $database->transactionLevel());
                 }
 
@@ -245,6 +255,182 @@ final class DatabaseTest extends CoroutineTestCase
                     self::assertSame('No MySQL transaction is active.', $exception->getMessage());
                 }
             }
+        });
+    }
+
+    /** @throws Throwable When a statement fails otherwise */
+    public function testAStatementThatCommitsImplicitlyEndsTheTransaction(): void
+    {
+        $this->withDatabase(static function (Database $database): void {
+            $database->execute('DROP TABLE IF EXISTS database_implicit');
+            $database->execute('CREATE TABLE database_implicit (id INT PRIMARY KEY)');
+            $database->beginTransaction();
+            $database->execute('INSERT INTO database_implicit VALUES (1)');
+            $database->execute('CREATE TABLE IF NOT EXISTS database_implicit_other (id INT)');
+
+            foreach ([
+                static fn(): int => $database->execute('INSERT INTO database_implicit VALUES (2)'),
+                $database->commit(...),
+            ] as $step) {
+                try {
+                    $step();
+                    self::fail('A transaction that the server ended must refuse more work.');
+                } catch (MysqlQueryException $exception) {
+                    self::assertSame('25000', $exception->sqlState);
+                }
+            }
+
+            $database->rollBack();
+            $database->execute('DROP TABLE database_implicit_other');
+
+            self::assertFalse($database->inTransaction());
+            self::assertSame([
+                [
+                    'id' => 1,
+                ],
+            ], $database->select('SELECT id FROM database_implicit'));
+        });
+    }
+
+    /** @throws Throwable When a statement fails otherwise */
+    public function testADeadlockedTransactionRunsNothingMoreUntilRolledBack(): void
+    {
+        $config = MysqlServer::config(maxConnections: 3);
+        $pool = new MysqlPool();
+
+        $this->runCoroutine(static function () use ($pool, $config): void {
+            try {
+                $database = $pool->get($config);
+                $database->execute('DROP TABLE IF EXISTS database_locks');
+                $database->execute('CREATE TABLE database_locks (id INT PRIMARY KEY, owner VARCHAR(10) NULL)');
+                $database->execute('INSERT INTO database_locks (id) VALUES (1), (2)');
+                $outcome = null;
+
+                Coroutine::join([
+                    Coroutine::create(static function () use ($pool, $config): void {
+                        $pool->get($config)->transaction(static function (Database $database): void {
+                            $database->execute('UPDATE database_locks SET owner = ? WHERE id = 1', [
+                                'heavy',
+                            ]);
+
+                            // InnoDB keeps the transaction that changed more rows and rolls back the other one.
+                            foreach (range(101, 150) as $id) {
+                                $database->execute('INSERT INTO database_locks (id, owner) VALUES (?, ?)', [
+                                    $id,
+                                    'heavy',
+                                ]);
+                            }
+
+                            Coroutine::sleep(0.2);
+                            $database->execute('UPDATE database_locks SET owner = ? WHERE id = 2', [
+                                'heavy',
+                            ]);
+                        });
+                    }),
+                    Coroutine::create(static function () use ($pool, $config, &$outcome): void {
+                        try {
+                            $pool->get($config)->transaction(static function (Database $database): void {
+                                $database->execute('UPDATE database_locks SET owner = ? WHERE id = 2', [
+                                    'victim',
+                                ]);
+                                Coroutine::sleep(0.1);
+
+                                try {
+                                    $database->transaction(static fn(Database $database): int => $database->execute(
+                                        'UPDATE database_locks SET owner = ? WHERE id = 1',
+                                        [
+                                            'victim',
+                                        ],
+                                    ));
+                                } catch (MysqlQueryException $exception) {
+                                    self::assertSame(1213, $exception->driverCode);
+                                }
+
+                                $database->execute('INSERT INTO database_locks (id, owner) VALUES (99, ?)', [
+                                    'victim',
+                                ]);
+                            });
+                        } catch (MysqlQueryException $exception) {
+                            $outcome = $exception;
+                        }
+                    }),
+                ]);
+
+                self::assertInstanceOf(MysqlQueryException::class, $outcome);
+                self::assertSame('25000', $outcome->sqlState);
+                self::assertSame([
+                    [
+                        'id'    => 1,
+                        'owner' => 'heavy',
+                    ],
+                    [
+                        'id'    => 2,
+                        'owner' => 'heavy',
+                    ],
+                ], $database->select('SELECT id, owner FROM database_locks WHERE id < 100 ORDER BY id'));
+            } finally {
+                $pool->close();
+            }
+        });
+    }
+
+    /** @throws Throwable When a statement fails otherwise */
+    public function testATransactionCallbackMustEndExactlyTheTransactionsItBegins(): void
+    {
+        $this->withDatabase(static function (Database $database): void {
+            $database->execute('DROP TABLE IF EXISTS database_scopes');
+            $database->execute('CREATE TABLE database_scopes (id INT PRIMARY KEY)');
+            $database->beginTransaction();
+            $database->execute('INSERT INTO database_scopes VALUES (1)');
+
+            foreach ([
+                'ends its own transaction' => static function (Database $database): void {
+                    $database->rollBack();
+                },
+                'leaves a transaction open' => static function (Database $database): void {
+                    $database->beginTransaction();
+                },
+            ] as $case => $callback) {
+                try {
+                    $database->transaction($callback);
+                    self::fail('A callback that ' . $case . ' must fail.');
+                } catch (LogicException $exception) {
+                    self::assertSame(
+                        'A transaction() callback must commit or roll back the transactions it begins, and no other.',
+                        $exception->getMessage(),
+                    );
+                }
+
+                self::assertSame(1, $database->transactionLevel(), 'The outer transaction stays open: ' . $case);
+            }
+
+            $database->rollBack();
+
+            self::assertSame(0, $database->scalar('SELECT COUNT(*) FROM database_scopes'));
+        });
+    }
+
+    /** @throws Throwable When a statement fails */
+    public function testSendsFloatsExactlyWhateverThePrecisionSettings(): void
+    {
+        $this->withDatabase(static function (Database $database): void {
+            $database->execute('DROP TABLE IF EXISTS database_floats');
+            $database->execute('CREATE TABLE database_floats (value DOUBLE NOT NULL)');
+            $precision = (string) ini_get('precision');
+            $serializePrecision = (string) ini_get('serialize_precision');
+            ini_set('precision', '14');
+            ini_set('serialize_precision', '14');
+
+            try {
+                $database->execute('INSERT INTO database_floats VALUES (?)', [
+                    0.1 + 0.2,
+                ]);
+            } finally {
+                ini_set('precision', $precision);
+                ini_set('serialize_precision', $serializePrecision);
+            }
+
+            self::assertSame(0.1 + 0.2, $database->scalar('SELECT value FROM database_floats'));
         });
     }
 

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace SuperKernel\Mysql\Config;
 
+use DateInvalidTimeZoneException;
+use DateTimeZone;
 use SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException;
 
 use function is_finite;
@@ -46,29 +48,37 @@ final class MysqlOptionValidator
             throw new InvalidMysqlConfigurationException('The MySQL password must contain no NUL bytes.');
         }
 
-        // The charset and collation are written into the connection's SET NAMES statement.
-        if (1 !== preg_match('/^[A-Za-z0-9_]+$/', $config->charset)) {
+        // The charset and collation are written into the connection's SET NAMES statement; \z refuses a final newline.
+        if (1 !== preg_match('/^[A-Za-z0-9_]+\z/', $config->charset)) {
             throw new InvalidMysqlConfigurationException(
                 'The MySQL charset must consist of letters, digits, and underscores.',
             );
         }
 
-        if (null !== $config->collation && 1 !== preg_match('/^[A-Za-z0-9_]+$/', $config->collation)) {
+        if (null !== $config->collation && 1 !== preg_match('/^[A-Za-z0-9_]+\z/', $config->collation)) {
             throw new InvalidMysqlConfigurationException(
                 'The MySQL collation must consist of letters, digits, and underscores.',
             );
         }
 
-        if (
-            null !== $config->timezone
-            && 1 !== preg_match(
-                '/^(?:[+-][0-9]{2}:[0-9]{2}|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)$/',
+        // The time zone is written into the SET time_zone statement, and PHP converts dates to it.
+        if (null !== $config->timezone) {
+            $known = 1 === preg_match(
+                '/^(?:[+-][0-9]{2}:[0-9]{2}|[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*)\z/',
                 $config->timezone,
-            )
-        ) {
-            throw new InvalidMysqlConfigurationException(
-                'The MySQL time zone must be an offset such as +08:00 or a zone name such as UTC.',
             );
+
+            try {
+                new DateTimeZone($config->timezone);
+            } catch (DateInvalidTimeZoneException) {
+                $known = false;
+            }
+
+            if (!$known) {
+                throw new InvalidMysqlConfigurationException(
+                    'The MySQL time zone must be an offset such as +08:00 or a zone name such as UTC.',
+                );
+            }
         }
 
         if (1 > $config->connectTimeout) {

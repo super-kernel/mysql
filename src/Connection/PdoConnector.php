@@ -8,14 +8,13 @@ use PDO;
 use Pdo\Mysql;
 use PDOException;
 use SuperKernel\Mysql\Config\MysqlConfig;
+use SuperKernel\Mysql\Config\MysqlOptionValidator;
+use SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
-use Swoole\Coroutine;
-use Swoole\Runtime;
 
-use function strtolower;
-
-use const SWOOLE_HOOK_TCP;
-use const SWOOLE_HOOK_UNIX;
+use function is_array;
+use function is_int;
+use function sprintf;
 
 /**
  * Opens a configured PDO MySQL connection, refusing to block a coroutine's thread without Swoole's socket hook.
@@ -24,19 +23,16 @@ use const SWOOLE_HOOK_UNIX;
  */
 final class PdoConnector
 {
-    /** @throws MysqlConnectionException When the socket hook is off in a coroutine, or connecting or setup fails */
+    /**
+     * @throws InvalidMysqlConfigurationException When the settings are invalid
+     * @throws MysqlConnectionException           When the socket hook is off in a coroutine, or connecting or setup
+     *                                            fails
+     */
     public static function connect(MysqlConfig $option): Mysql
     {
-        // mysqlnd reaches localhost through a Unix socket and every other host through TCP.
-        $hook = 'localhost' === strtolower($option->host) ? SWOOLE_HOOK_UNIX : SWOOLE_HOOK_TCP;
-
-        if (0 < Coroutine::getCid() && 0 === (Runtime::getHookFlags() & $hook)) {
-            throw new MysqlConnectionException(
-                'A coroutine can use MySQL only with Swoole\'s socket hooks, or each query blocks its thread; enable'
-                . ' them with the server setting hook_flags or Swoole\Runtime::enableCoroutine(), such as'
-                . ' SWOOLE_HOOK_ALL.',
-            );
-        }
+        // The settings reach the DSN and the SET statements, so every path to a connection checks them.
+        MysqlOptionValidator::validate($option);
+        SocketHook::assertEnabled($option);
 
         $dsn = 'mysql:host=' . $option->host . ';port=' . $option->port
             . (null === $option->database ? '' : ';dbname=' . $option->database)
@@ -60,8 +56,14 @@ final class PdoConnector
                 $pdo->exec("SET time_zone = '" . $option->timezone . "'");
             }
         } catch (PDOException $exception) {
+            // The driver's message can name the user and the client's address, so only its cause carries it.
+            $information = $exception->errorInfo;
+            $driverCode = is_array($information) && is_int($information[1] ?? null) ? $information[1] : null;
+
             throw new MysqlConnectionException(
-                'Connecting to MySQL failed: ' . $exception->getMessage(),
+                null === $driverCode
+                    ? 'Connecting to MySQL failed.'
+                    : sprintf('Connecting to MySQL failed with MySQL error %d.', $driverCode),
                 0,
                 $exception,
             );

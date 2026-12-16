@@ -17,9 +17,12 @@ use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Factory\MysqlFactory;
 use SuperKernel\Mysql\Pool\MysqlPool;
 use SuperKernel\Mysql\Tests\Fixture\ConfigurationRegistry;
+use SuperKernel\Mysql\Tests\Fixture\FailingConnectionFactory;
 use SuperKernel\Mysql\Tests\Fixture\MysqlOptions;
 use SuperKernel\Mysql\Tests\Fixture\RecordingPool;
 use SuperKernel\Mysql\Tests\Support\CoroutineTestCase;
+use SuperKernel\Pool\Capacity\CoroutineCapacity;
+use SuperKernel\Pool\Config\PoolOption;
 use SuperKernel\Pool\Exception\PoolException;
 use Swoole\Coroutine;
 use Swoole\Runtime;
@@ -134,6 +137,35 @@ final class MysqlPoolTest extends CoroutineTestCase
         $database->select('SELECT 1');
     }
 
+    /** @throws Throwable When borrowing or finishing a session fails */
+    public function testAnotherCoroutineCannotUseTheDatabase(): void
+    {
+        $config = MysqlOptions::create();
+        $owner = new MysqlPool();
+        $this->record($owner, $config);
+
+        $this->runCoroutine(static function () use ($owner, $config): void {
+            $database = $owner->get($config);
+            $refusal = null;
+            Coroutine::join([
+                Coroutine::create(static function () use ($database, &$refusal): void {
+                    try {
+                        $database->execute('DELETE FROM members');
+                    } catch (LogicException $exception) {
+                        $refusal = $exception;
+                    }
+                }),
+            ]);
+
+            self::assertInstanceOf(LogicException::class, $refusal);
+            self::assertSame(
+                'The MySQL database belongs to another coroutine; get one in this coroutine from MysqlFactory.',
+                $refusal->getMessage(),
+            );
+        });
+        $owner->close();
+    }
+
     /** @throws Throwable When borrowing, finishing a session, or shutdown fails otherwise */
     public function testADeferredCleanupFailureSurfacesThroughTheNextBorrowOnce(): void
     {
@@ -203,8 +235,9 @@ final class MysqlPoolTest extends CoroutineTestCase
     public function testAPoolOptionServesOneItem(): void
     {
         $owner = new MysqlPool();
-        $first = MysqlOptions::create(port: 1);
-        $second = new MysqlConfig($first->poolOption, port: 2);
+        $poolOption = new PoolOption(new FailingConnectionFactory(), new CoroutineCapacity(1), 1);
+        $first = new MysqlConfig($poolOption);
+        $second = new MysqlConfig($poolOption, port: 2);
 
         $this->expectException(InvalidArgumentException::class);
         $this->expectExceptionMessageIs('A pool option cannot be reused with another MySQL configuration item.');
@@ -212,13 +245,38 @@ final class MysqlPoolTest extends CoroutineTestCase
         $this->runCoroutine(static function () use ($owner, $first, $second): void {
             try {
                 $owner->get($first);
-                self::fail('Nothing listens on port 1.');
-            } catch (MysqlConnectionException $exception) {
-                self::assertStringStartsWith('Connecting to MySQL failed: ', $exception->getMessage());
+                self::fail('The factory cannot create a connection.');
+            } catch (RuntimeException $exception) {
+                self::assertSame('The connection cannot be created.', $exception->getMessage());
             }
 
             $owner->get($second);
         });
+    }
+
+    /** @throws Throwable When borrowing fails otherwise */
+    public function testRefusesToLendAnEstablishedConnectionWithoutTheSocketHook(): void
+    {
+        $config = MysqlOptions::create();
+        $owner = new MysqlPool();
+        $pool = $this->record($owner, $config);
+
+        $this->runCoroutine(static function () use ($owner, $config): void {
+            $flags = Runtime::getHookFlags();
+            Runtime::setHookFlags(SWOOLE_HOOK_UNIX);
+
+            try {
+                $owner->get($config);
+                self::fail('Lending without the socket hook of the host must be refused.');
+            } catch (MysqlConnectionException $exception) {
+                self::assertSame(self::HOOK_REQUIRED, $exception->getMessage());
+            } finally {
+                Runtime::setHookFlags($flags);
+            }
+        });
+
+        self::assertSame(0, $pool->acquisitions, 'Nothing was borrowed.');
+        $owner->close();
     }
 
     /** @throws Throwable When borrowing fails otherwise */

@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace SuperKernel\Mysql\Config;
 
+use SensitiveParameter;
 use SuperKernel\Mysql\Connection\MysqlConnection;
 use SuperKernel\Pool\Config\PoolOption;
 
@@ -13,10 +14,12 @@ final readonly class MysqlConfig
     /**
      * @param PoolOption<MysqlConnection> $poolOption     Pool behavior and collaborators for this item
      * @param string|null                 $database       The default schema, or null to connect without one
+     * @param string|null                 $password       Kept out of stack traces
      * @param string|null                 $collation      The collation applied with the charset after connecting; null
      *                                                    keeps the charset's default
-     * @param string|null                 $timezone       The session time zone, such as +00:00 or UTC; null keeps the
-     *                                                    server's
+     * @param string|null                 $timezone       The session time zone, an offset such as +00:00 or a zone
+     *                                                    name such as UTC, in which dates are also exchanged; null
+     *                                                    keeps the server's and exchanges dates in PHP's default zone
      * @param int                         $connectTimeout Whole seconds that establishing a connection may take
      */
     public function __construct(
@@ -25,6 +28,7 @@ final readonly class MysqlConfig
         public int        $port = 3306,
         public ?string    $database = null,
         public string     $username = 'root',
+        #[SensitiveParameter]
         public ?string    $password = null,
         public string     $charset = 'utf8mb4',
         public ?string    $collation = null,

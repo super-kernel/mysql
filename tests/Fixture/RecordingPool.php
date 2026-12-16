@@ -15,6 +15,8 @@ final class RecordingPool implements PoolInterface
 {
     private bool $closed = false;
 
+    public int $acquisitions = 0;
+
     public ?Throwable $discardFailure = null;
 
     /** @var list<ConnectionInterface> */
@@ -29,6 +31,8 @@ final class RecordingPool implements PoolInterface
 
     public function acquire(?float $timeout = null): ConnectionInterface
     {
+        ++$this->acquisitions;
+
         return $this->connection;
     }
 

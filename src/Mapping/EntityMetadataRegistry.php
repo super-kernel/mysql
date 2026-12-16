@@ -7,6 +7,7 @@ namespace SuperKernel\Mysql\Mapping;
 use BackedEnum;
 use DateTimeImmutable;
 use DateTimeInterface;
+use InvalidArgumentException;
 use ReflectionNamedType;
 use ReflectionProperty;
 use SuperKernel\Contract\ReflectorInterface;
@@ -40,7 +41,22 @@ final class EntityMetadataRegistry
      */
     public function get(string $class): EntityMetadata
     {
-        return $this->metadata[$class] ??= $this->read($class);
+        if (isset($this->metadata[$class])) {
+            return $this->metadata[$class];
+        }
+
+        try {
+            $metadata = $this->read($class);
+        } catch (InvalidArgumentException $exception) {
+            // The mapping attributes check their arguments when they are created.
+            throw new EntityMappingException(sprintf(
+                '%s declares a mapping attribute with an invalid argument: %s',
+                $class,
+                $exception->getMessage(),
+            ), 0, $exception);
+        }
+
+        return $this->metadata[$class] = $metadata;
     }
 
     /**
