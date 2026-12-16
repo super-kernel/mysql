@@ -7,6 +7,7 @@ namespace SuperKernel\Mysql\Tests\Unit;
 use DateTimeImmutable;
 use DateTimeZone;
 use PHPUnit\Framework\TestCase;
+use ReflectionException;
 use ReflectionProperty;
 use SuperKernel\Mysql\Exception\EntityMappingException;
 use SuperKernel\Mysql\Mapping\EntityMetadata;
@@ -51,6 +52,7 @@ final class EntityValuesTest extends TestCase
         self::assertSame('kept', $member->unmapped);
     }
 
+    /** @throws ReflectionException When the Member fixture lacks its joinedAt property */
     public function testLeavesPropertiesWhoseColumnTheRowLacks(): void
     {
         $member = EntityValues::hydrate($this->member(), [

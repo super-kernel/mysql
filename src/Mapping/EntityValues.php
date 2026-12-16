@@ -7,6 +7,7 @@ namespace SuperKernel\Mysql\Mapping;
 use DateTimeZone;
 use SuperKernel\Mysql\Exception\EntityMappingException;
 
+use function array_all;
 use function array_key_exists;
 use function sprintf;
 
@@ -18,12 +19,16 @@ use function sprintf;
 final class EntityValues
 {
     /**
-     * Create the entity without its constructor and set each property whose column the row holds.
+     * Create the entity without its constructor and set each property whose column the row holds. An entity is a
+     * class that the application declares, which PHP always creates without its constructor.
      *
      * @param array<string, mixed> $row
      * @param DateTimeZone         $timeZone The zone in which the row's dates are read
      *
      * @throws EntityMappingException When a property cannot hold its column's value
+     *
+     * @noinspection PhpUnhandledExceptionInspection
+     * @noinspection PhpDocMissingThrowsInspection
      */
     public static function hydrate(EntityMetadata $metadata, array $row, DateTimeZone $timeZone): object
     {
@@ -48,21 +53,23 @@ final class EntityValues
      */
     public static function covers(EntityMetadata $metadata, array $row): bool
     {
-        foreach ($metadata->columns as $column) {
-            if (!array_key_exists($column->column, $row)) {
-                return false;
-            }
-        }
-
-        return true;
+        return array_all(
+            $metadata->columns,
+            static fn(ColumnMetadata $column): bool => array_key_exists($column->column, $row),
+        );
     }
 
     /**
+     * The entity is an instance of the class that the metadata describes, so reading its properties cannot fail.
+     *
      * @param bool $withId Whether to include the id column
      *
      * @return array<string, mixed> The entity's column values keyed by column name
      *
      * @throws EntityMappingException When a column property is not initialized or its value cannot be written
+     *
+     * @noinspection PhpUnhandledExceptionInspection
+     * @noinspection PhpDocMissingThrowsInspection
      */
     public static function extract(EntityMetadata $metadata, object $entity, bool $withId): array
     {
@@ -87,7 +94,14 @@ final class EntityValues
         return $values;
     }
 
-    /** @return mixed The entity's id, or null when the id property is null or not initialized */
+    /**
+     * The entity is an instance of the class that the metadata describes, so reading its id cannot fail.
+     *
+     * @return mixed The entity's id, or null when the id property is null or not initialized
+     *
+     * @noinspection PhpUnhandledExceptionInspection
+     * @noinspection PhpDocMissingThrowsInspection
+     */
     public static function identifier(EntityMetadata $metadata, object $entity): mixed
     {
         $property = $metadata->id->property;

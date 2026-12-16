@@ -25,12 +25,17 @@ use function sprintf;
 final class Criteria
 {
     /**
+     * PHP stores a numeric string key as an int, so each key is cast back to the name that was given, which then
+     * names no property.
+     *
      * @param array<string, mixed> $criteria Values keyed by property name
      *
      * @return array{string, list<mixed>} The clause, empty without criteria, and its bindings
      *
      * @throws EntityMappingException   When a criterion names an unmapped or a JSON property
      * @throws InvalidArgumentException When an IN criterion is not a list, or a value does not suit its column
+     *
+     * @noinspection PhpCastIsUnnecessaryInspection
      */
     public static function where(EntityMetadata $metadata, array $criteria): array
     {

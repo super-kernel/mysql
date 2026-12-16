@@ -154,7 +154,7 @@ final readonly class EntityManager
             $entity = EntityValues::hydrate($metadata, $row, $database->timeZone());
 
             if (!EntityValues::covers($metadata, $row)) {
-                $this->partial[$entity] = true;
+                $this->partial->offsetSet($entity, true);
             }
 
             $entities[] = $entity;

@@ -66,10 +66,11 @@ final class StatementExecutor
                 $bound = match (true) {
                     null === $value, is_int($value), is_string($value) => $value,
                     is_bool($value)                                    => (int) $value,
-                    is_float($value) && is_finite($value)              => $value,
-                    is_float($value)                                   => throw new InvalidArgumentException(
-                        'A MySQL binding must be a finite float; MySQL stores no INF or NAN.',
-                    ),
+                    is_float($value)                                   => is_finite($value)
+                        ? $value
+                        : throw new InvalidArgumentException(
+                            'A MySQL binding must be a finite float; MySQL stores no INF or NAN.',
+                        ),
                     // A date goes as its wall-clock time in the session's zone, which reading uses too.
                     $value instanceof DateTimeInterface => DateTimeImmutable::createFromInterface($value)
                         ->setTimezone($session->timeZone)

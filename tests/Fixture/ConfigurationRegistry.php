@@ -19,7 +19,7 @@ final readonly class ConfigurationRegistry implements ConfigInterface
 
     public function has(string $interface, ?string $name = null): bool
     {
-        return null !== $this->get($interface, $name);
+        return MysqlConfig::class === $interface && (null === $name ? [] !== $this->items : isset($this->items[$name]));
     }
 
     public function get(string $interface, ?string $name = null): ?object

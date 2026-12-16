@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace SuperKernel\Mysql\Tests\Unit;
 
 use PHPUnit\Framework\TestCase;
+use Psr\Container\ContainerExceptionInterface;
 use stdClass;
 use SuperKernel\Config\Exception\ConfigurationNotFoundException;
 use SuperKernel\Mysql\Config\MysqlOptionLoader;
@@ -14,6 +15,7 @@ use SuperKernel\Mysql\Tests\Fixture\MysqlOptions;
 
 final class MysqlOptionLoaderTest extends TestCase
 {
+    /** @throws ContainerExceptionInterface When an item cannot be loaded */
     public function testReturnsEachNamedItemUnchanged(): void
     {
         $primary = MysqlOptions::create();
@@ -28,6 +30,7 @@ final class MysqlOptionLoaderTest extends TestCase
         self::assertSame($archive, $loader->get('archive'));
     }
 
+    /** @throws ContainerExceptionInterface When the name is not found, as the test expects */
     public function testAnUnknownNameIsNotFound(): void
     {
         $loader = new MysqlOptionLoader(new ConfigurationRegistry([
@@ -40,6 +43,7 @@ final class MysqlOptionLoaderTest extends TestCase
         $loader->get('missing');
     }
 
+    /** @throws ContainerExceptionInterface When the item is rejected, as the test expects */
     public function testAnItemOfAnotherClassIsRejected(): void
     {
         $loader = new MysqlOptionLoader(new ConfigurationRegistry([
@@ -52,6 +56,7 @@ final class MysqlOptionLoaderTest extends TestCase
         $loader->get();
     }
 
+    /** @throws ContainerExceptionInterface When the item is rejected for anything but its port */
     public function testAnInvalidItemIsRejectedOnEveryRequest(): void
     {
         $loader = new MysqlOptionLoader(new ConfigurationRegistry([

@@ -23,6 +23,9 @@ use function strtoupper;
 final class EntitySql
 {
     /**
+     * PHP stores a numeric string key as an int, so each order key is cast back to the name that was given, which
+     * then names no property.
+     *
      * @param array<string, mixed>  $criteria Values keyed by property name
      * @param array<string, string> $orderBy  ASC or DESC keyed by property name
      *
@@ -32,6 +35,8 @@ final class EntitySql
      *                                  unmapped property
      * @throws InvalidArgumentException When an IN criterion is not a list, or an order direction, the limit, or the
      *                                  offset is invalid
+     *
+     * @noinspection PhpCastIsUnnecessaryInspection
      */
     public static function select(
         EntityMetadata $metadata,
