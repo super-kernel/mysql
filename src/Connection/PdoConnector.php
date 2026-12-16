@@ -26,7 +26,7 @@ final class PdoConnector
     /**
      * @throws InvalidMysqlConfigurationException When the settings are invalid
      * @throws MysqlConnectionException           When the socket hook is off in a coroutine, or connecting or setup
-     *                                            fails
+     *                                            fails or, in a coroutine, takes longer than the connect timeout
      */
     public static function connect(MysqlConfig $option): Mysql
     {
@@ -37,6 +37,7 @@ final class PdoConnector
         $dsn = 'mysql:host=' . $option->host . ';port=' . $option->port
             . (null === $option->database ? '' : ';dbname=' . $option->database)
             . ';charset=' . $option->charset;
+        $deadline = new ConnectDeadline($option->connectTimeout);
 
         try {
             $pdo = new Mysql($dsn, $option->username, $option->password, [
@@ -44,7 +45,7 @@ final class PdoConnector
                 PDO::ATTR_EMULATE_PREPARES   => false,
                 PDO::ATTR_STRINGIFY_FETCHES  => false,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_TIMEOUT            => $option->connectTimeout,
+                PDO::ATTR_TIMEOUT            => $deadline->driverTimeout(),
                 Mysql::ATTR_MULTI_STATEMENTS => false,
             ]);
 
@@ -61,12 +62,19 @@ final class PdoConnector
             $driverCode = is_array($information) && is_int($information[1] ?? null) ? $information[1] : null;
 
             throw new MysqlConnectionException(
-                null === $driverCode
-                    ? 'Connecting to MySQL failed.'
-                    : sprintf('Connecting to MySQL failed with MySQL error %d.', $driverCode),
+                match (true) {
+                    $deadline->expired() => sprintf(
+                        'Connecting to MySQL took longer than its connect timeout of %d s.',
+                        $option->connectTimeout,
+                    ),
+                    null === $driverCode => 'Connecting to MySQL failed.',
+                    default              => sprintf('Connecting to MySQL failed with MySQL error %d.', $driverCode),
+                },
                 0,
                 $exception,
             );
+        } finally {
+            $deadline->settle();
         }
 
         return $pdo;

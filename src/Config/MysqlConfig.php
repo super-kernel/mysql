@@ -20,7 +20,9 @@ final readonly class MysqlConfig
      * @param string|null                 $timezone       The session time zone, an offset such as +00:00 or a zone
      *                                                    name such as UTC, in which dates are also exchanged; null
      *                                                    keeps the server's and exchanges dates in PHP's default zone
-     * @param int                         $connectTimeout Whole seconds that establishing a connection may take
+     * @param int                         $connectTimeout Whole seconds that establishing a connection may take, from
+     *                                                    the TCP connection through the server's handshake to the
+     *                                                    session settings; statements have no such bound
      */
     public function __construct(
         public PoolOption $poolOption,
