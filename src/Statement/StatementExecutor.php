@@ -11,7 +11,6 @@ use DateTimeInterface;
 use InvalidArgumentException;
 use LogicException;
 use PDO;
-use PDOException;
 use PDOStatement;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
@@ -27,7 +26,8 @@ use function is_string;
 use function sprintf;
 
 /**
- * Prepares and executes one statement on a session's connection with typed bindings, and reads its result.
+ * Prepares and executes one statement on a session's connection with typed bindings, and reads its result, all within
+ * the statement's timeout.
  *
  * @internal
  */
@@ -37,24 +37,37 @@ final class StatementExecutor
      * @template T
      *
      * @param array<array-key, mixed>  $bindings A list for ? placeholders or a map for :name placeholders
+     * @param float|null               $timeout  Seconds that the statement may take; null applies the session's timeout
      * @param Closure(PDOStatement): T $result   Reads the result of the executed statement
      *
      * @return T
      *
-     * @throws InvalidArgumentException When the bindings mix positional and named keys or hold an unsupported value,
-     *                                  such as INF or NAN
+     * @throws InvalidArgumentException When the timeout is invalid, or the bindings mix positional and named keys or
+     *                                  hold an unsupported value, such as INF or NAN
      * @throws LogicException           When the session has finished, or another coroutine uses it
-     * @throws MysqlConnectionException When the connection is not established
-     * @throws MysqlQueryException      When the statement fails, or runs in a transaction that the server ended
+     * @throws MysqlConnectionException When the connection is not established, or a timeout closed it
+     * @throws MysqlQueryException      When the statement fails, takes longer than its timeout, or runs in a transaction
+     *                                  that the server ended
      */
-    public static function execute(MysqlSession $session, string $sql, array $bindings, Closure $result): mixed
+    public static function execute(
+        MysqlSession $session,
+        string       $sql,
+        array        $bindings,
+        ?float       $timeout,
+        Closure      $result,
+    ): mixed
     {
-        $pdo = $session->pdo();
+        $session->assertOwned();
         $session->assertTransactionIntact();
-        $positional = array_is_list($bindings);
 
-        try {
-            $statement = $pdo->prepare($sql);
+        $value = BoundedCommand::run($session, $timeout, static function () use (
+            $session,
+            $sql,
+            $bindings,
+            $result,
+        ): mixed {
+            $statement = $session->pdo()->prepare($sql);
+            $positional = array_is_list($bindings);
 
             foreach ($bindings as $key => $value) {
                 if ($positional === is_string($key)) {
@@ -92,13 +105,12 @@ final class StatementExecutor
             }
 
             $statement->execute();
-            $value = $result($statement);
-        } catch (PDOException $exception) {
-            throw QueryFailure::from($session, $exception);
-        }
+
+            return $result($statement);
+        });
 
         // A statement such as DDL commits the open transaction implicitly; its scopes then run nothing more.
-        if (0 < $session->transactionLevel() && !$pdo->inTransaction()) {
+        if (0 < $session->transactionLevel() && !$session->pdo()->inTransaction()) {
             $session->loseTransaction();
         }
 

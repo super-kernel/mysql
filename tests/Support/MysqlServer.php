@@ -22,11 +22,14 @@ use const FILTER_VALIDATE_INT;
  */
 final class MysqlServer
 {
+    /** @param int|null $proxy The local port of a proxy to the server; null connects directly */
     public static function config(
         int             $maxConnections = 2,
         ?string         $timezone = null,
         ?string         $collation = null,
         HealthCheckMode $healthChecks = HealthCheckMode::OnBorrowAndReturn,
+        ?float          $statementTimeout = null,
+        ?int            $proxy = null,
     ): MysqlConfig
     {
         $port = getenv('MYSQL_TEST_PORT');
@@ -64,13 +67,14 @@ final class MysqlServer
         $password = getenv('MYSQL_TEST_PASSWORD');
 
         return MysqlOptions::create(
-            host: $host,
-            port: $number,
+            host: null === $proxy ? $host : '127.0.0.1',
+            port: $proxy ?? $number,
             database: $database,
             username: getenv('MYSQL_TEST_USERNAME') ?: 'root',
             password: false === $password ? null : $password,
             collation: $collation,
             timezone: $timezone,
+            statementTimeout: $statementTimeout,
             maxConnections: $maxConnections,
             healthChecks: $healthChecks,
         );
