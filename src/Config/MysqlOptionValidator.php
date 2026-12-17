@@ -85,6 +85,14 @@ final class MysqlOptionValidator
             throw new InvalidMysqlConfigurationException('The MySQL connect timeout must be at least one second.');
         }
 
+        $statementTimeout = $config->statementTimeout;
+
+        if (null !== $statementTimeout && (!is_finite($statementTimeout) || 0.001 > $statementTimeout)) {
+            throw new InvalidMysqlConfigurationException(
+                'The MySQL statement timeout must be finite and at least 0.001 seconds when it is given.',
+            );
+        }
+
         if (1 > $config->poolOption->maxConnections()) {
             throw new InvalidMysqlConfigurationException('The MySQL pool must allow at least one connection.');
         }

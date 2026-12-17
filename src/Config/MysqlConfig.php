@@ -12,17 +12,21 @@ use SuperKernel\Pool\Config\PoolOption;
 final readonly class MysqlConfig
 {
     /**
-     * @param PoolOption<MysqlConnection> $poolOption     Pool behavior and collaborators for this item
-     * @param string|null                 $database       The default schema, or null to connect without one
-     * @param string|null                 $password       Kept out of stack traces
-     * @param string|null                 $collation      The collation applied with the charset after connecting; null
-     *                                                    keeps the charset's default
-     * @param string|null                 $timezone       The session time zone, an offset such as +00:00 or a zone
-     *                                                    name such as UTC, in which dates are also exchanged; null
-     *                                                    keeps the server's and exchanges dates in PHP's default zone
-     * @param int                         $connectTimeout Whole seconds that establishing a connection may take, from
-     *                                                    the TCP connection through the server's handshake to the
-     *                                                    session settings; statements have no such bound
+     * @param PoolOption<MysqlConnection> $poolOption       Pool behavior and collaborators for this item
+     * @param string|null                 $database         The default schema, or null to connect without one
+     * @param string|null                 $password         Kept out of stack traces
+     * @param string|null                 $collation        The collation applied with the charset after connecting;
+     *                                                      null keeps the charset's default
+     * @param string|null                 $timezone         The session time zone, an offset such as +00:00 or a zone
+     *                                                      name such as UTC, in which dates are also exchanged; null
+     *                                                      keeps the server's and exchanges dates in PHP's default
+     *                                                      zone
+     * @param int                         $connectTimeout   Whole seconds that establishing a connection may take, from
+     *                                                      the TCP connection through the server's handshake to the
+     *                                                      session settings
+     * @param float|null                  $statementTimeout Seconds, at least 0.001, that a statement or a transaction
+     *                                                      command may take before it is ended and its connection
+     *                                                      closed; null sets no limit
      */
     public function __construct(
         public PoolOption $poolOption,
@@ -36,6 +40,7 @@ final readonly class MysqlConfig
         public ?string    $collation = null,
         public ?string    $timezone = null,
         public int        $connectTimeout = 1,
+        public ?float     $statementTimeout = null,
     )
     {
     }

@@ -9,12 +9,11 @@ use InvalidArgumentException;
 use LogicException;
 use PDO;
 use Pdo\Mysql;
-use PDOException;
 use PDOStatement;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
 use SuperKernel\Mysql\Session\MysqlSession;
-use SuperKernel\Mysql\Statement\QueryFailure;
+use SuperKernel\Mysql\Statement\BoundedCommand;
 use SuperKernel\Mysql\Statement\StatementExecutor;
 use Throwable;
 
@@ -30,6 +29,12 @@ use Throwable;
  * When the server ends an open transaction itself, as on a deadlock or with a statement that commits implicitly, the
  * statements, savepoints, and commits of that transaction raise a MysqlQueryException with SQLSTATE 25000 until it is
  * rolled back to where it began, so that none of them runs outside it.
+ *
+ * With a statement timeout, from the item's statementTimeout or a statement's own timeout argument, a statement that
+ * takes longer raises a MysqlQueryException with SQLSTATE HYT00. The item's timeout also covers beginning, committing,
+ * and rolling back. The connection is then closed, which rolls back its transaction, and the server is asked to end the
+ * statement; without a transaction, or on a commit, it can still have taken effect. Only another coroutine gets a new
+ * connection.
  */
 final readonly class Database
 {
@@ -40,36 +45,40 @@ final readonly class Database
 
     /**
      * @param array<array-key, mixed> $bindings
+     * @param float|null              $timeout  Seconds that this statement may take instead of the item's timeout
      *
      * @return list<array<string, mixed>> Every row of the result
      *
-     * @throws InvalidArgumentException When a binding is not supported
-     * @throws MysqlQueryException      When the statement fails
+     * @throws InvalidArgumentException When a binding or the timeout is not supported
+     * @throws MysqlQueryException      When the statement fails or takes longer than its timeout
      */
-    public function select(string $sql, array $bindings = []): array
+    public function select(string $sql, array $bindings = [], ?float $timeout = null): array
     {
         return StatementExecutor::execute(
             $this->session,
             $sql,
             $bindings,
+            $timeout,
             static fn(PDOStatement $statement): array => $statement->fetchAll(PDO::FETCH_ASSOC),
         );
     }
 
     /**
      * @param array<array-key, mixed> $bindings
+     * @param float|null              $timeout  Seconds that this statement may take instead of the item's timeout
      *
      * @return array<string, mixed>|null The first row of the result, or null when it has none
      *
-     * @throws InvalidArgumentException When a binding is not supported
-     * @throws MysqlQueryException      When the statement fails
+     * @throws InvalidArgumentException When a binding or the timeout is not supported
+     * @throws MysqlQueryException      When the statement fails or takes longer than its timeout
      */
-    public function selectOne(string $sql, array $bindings = []): ?array
+    public function selectOne(string $sql, array $bindings = [], ?float $timeout = null): ?array
     {
         $row = StatementExecutor::execute(
             $this->session,
             $sql,
             $bindings,
+            $timeout,
             static fn(PDOStatement $statement): array|false => $statement->fetch(PDO::FETCH_ASSOC),
         );
 
@@ -78,18 +87,20 @@ final readonly class Database
 
     /**
      * @param array<array-key, mixed> $bindings
+     * @param float|null              $timeout  Seconds that this statement may take instead of the item's timeout
      *
      * @return mixed The first column of the first row, or null when the result has no row
      *
-     * @throws InvalidArgumentException When a binding is not supported
-     * @throws MysqlQueryException      When the statement fails
+     * @throws InvalidArgumentException When a binding or the timeout is not supported
+     * @throws MysqlQueryException      When the statement fails or takes longer than its timeout
      */
-    public function scalar(string $sql, array $bindings = []): mixed
+    public function scalar(string $sql, array $bindings = [], ?float $timeout = null): mixed
     {
         $value = StatementExecutor::execute(
             $this->session,
             $sql,
             $bindings,
+            $timeout,
             static fn(PDOStatement $statement): mixed => $statement->fetchColumn(),
         );
 
@@ -98,18 +109,20 @@ final readonly class Database
 
     /**
      * @param array<array-key, mixed> $bindings
+     * @param float|null              $timeout  Seconds that this statement may take instead of the item's timeout
      *
      * @return int The number of rows that the statement changed
      *
-     * @throws InvalidArgumentException When a binding is not supported
-     * @throws MysqlQueryException      When the statement fails
+     * @throws InvalidArgumentException When a binding or the timeout is not supported
+     * @throws MysqlQueryException      When the statement fails or takes longer than its timeout
      */
-    public function execute(string $sql, array $bindings = []): int
+    public function execute(string $sql, array $bindings = [], ?float $timeout = null): int
     {
         return StatementExecutor::execute(
             $this->session,
             $sql,
             $bindings,
+            $timeout,
             static fn(PDOStatement $statement): int => $statement->rowCount(),
         );
     }
@@ -129,56 +142,55 @@ final readonly class Database
     /**
      * Begin a transaction, or set a savepoint inside the active one.
      *
-     * @throws MysqlQueryException When MySQL refuses the transaction or savepoint, or the server ended the transaction
+     * @throws MysqlQueryException When MySQL refuses the transaction or savepoint or takes longer than the item's
+     *                             timeout, or the server ended the transaction
      */
     public function beginTransaction(): void
     {
-        $level = $this->session->transactionLevel();
-        $pdo = $this->session->pdo();
-        $this->session->assertTransactionIntact();
+        $session = $this->session;
+        $level = $session->transactionLevel();
+        $session->assertOwned();
+        $session->assertTransactionIntact();
 
-        try {
+        BoundedCommand::run($session, null, static function () use ($session, $level): void {
             if (0 === $level) {
-                $pdo->beginTransaction();
+                $session->pdo()->beginTransaction();
             } else {
-                $pdo->exec('SAVEPOINT superkernel_' . $level);
+                $session->pdo()->exec('SAVEPOINT superkernel_' . $level);
             }
-        } catch (PDOException $exception) {
-            throw QueryFailure::from($this->session, $exception);
-        }
+        });
 
-        $this->session->enterTransaction();
+        $session->enterTransaction();
     }
 
     /**
      * Commit the transaction, or release the innermost savepoint.
      *
      * @throws LogicException      When no transaction is active
-     * @throws MysqlQueryException When MySQL refuses the commit, or the server ended the transaction, which then stays
-     *                             open here until it is rolled back
+     * @throws MysqlQueryException When MySQL refuses the commit or takes longer than the item's timeout, or the server
+     *                             ended the transaction, which then stays open here until it is rolled back
      */
     public function commit(): void
     {
-        $level = $this->session->transactionLevel();
+        $session = $this->session;
+        $level = $session->transactionLevel();
 
         if (0 === $level) {
             throw new LogicException('No MySQL transaction is active.');
         }
 
-        $pdo = $this->session->pdo();
-        $this->session->assertTransactionIntact();
+        $session->assertOwned();
+        $session->assertTransactionIntact();
 
-        try {
+        BoundedCommand::run($session, null, static function () use ($session, $level): void {
             if (1 === $level) {
-                $pdo->commit();
+                $session->pdo()->commit();
             } else {
-                $pdo->exec('RELEASE SAVEPOINT superkernel_' . ($level - 1));
+                $session->pdo()->exec('RELEASE SAVEPOINT superkernel_' . ($level - 1));
             }
-        } catch (PDOException $exception) {
-            throw QueryFailure::from($this->session, $exception);
-        }
+        });
 
-        $this->session->leaveTransaction();
+        $session->leaveTransaction();
     }
 
     /**
@@ -187,31 +199,39 @@ final readonly class Database
      * back to where it began.
      *
      * @throws LogicException      When no transaction is active
-     * @throws MysqlQueryException When MySQL refuses the rollback
+     * @throws MysqlQueryException When MySQL refuses the rollback or takes longer than the item's timeout
      */
     public function rollBack(): void
     {
-        $level = $this->session->transactionLevel();
+        $session = $this->session;
+        $level = $session->transactionLevel();
 
         if (0 === $level) {
             throw new LogicException('No MySQL transaction is active.');
         }
 
         try {
-            $pdo = $this->session->pdo();
+            $session->assertOwned();
 
-            // Once the server ended the transaction, its savepoints are gone and nothing is left to roll back.
-            if (1 === $level && $pdo->inTransaction()) {
-                $pdo->rollBack();
-            } elseif (1 < $level && !$this->session->transactionLost()) {
-                $pdo->exec('ROLLBACK TO SAVEPOINT superkernel_' . ($level - 1));
+            // Once the server ended the transaction, its savepoints are gone and nothing is left to roll back, as when
+            // a timeout closed the connection.
+            if (!$session->aborted() && (1 === $level || !$session->transactionLost())) {
+                BoundedCommand::run($session, null, static function () use ($session, $level): void {
+                    $pdo = $session->pdo();
+
+                    if (1 < $level) {
+                        $pdo->exec('ROLLBACK TO SAVEPOINT superkernel_' . ($level - 1));
+                    } elseif ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                });
             }
-        } catch (PDOException $exception) {
-            $this->session->loseTransaction();
+        } catch (MysqlQueryException $exception) {
+            $session->loseTransaction();
 
-            throw QueryFailure::from($this->session, $exception);
+            throw $exception;
         } finally {
-            $this->session->leaveTransaction();
+            $session->leaveTransaction();
         }
     }
 

@@ -14,6 +14,9 @@ use SuperKernel\Mysql\Tests\Fixture\MysqlOptions;
 use SuperKernel\Pool\Capacity\CoroutineCapacity;
 use SuperKernel\Pool\Config\PoolOption;
 
+use const INF;
+use const NAN;
+
 final class MysqlOptionValidatorTest extends TestCase
 {
     /** @return iterable<string, array{MysqlConfig, string}> */
@@ -21,6 +24,7 @@ final class MysqlOptionValidatorTest extends TestCase
     {
         $host = 'The MySQL host must be non-empty and contain no NUL bytes or semicolons.';
         $database = 'The MySQL database must be non-empty and contain no NUL bytes or semicolons when it is given.';
+        $statementTimeout = 'The MySQL statement timeout must be finite and at least 0.001 seconds when it is given.';
 
         yield 'blank host' => [
             MysqlOptions::create(host: ' '),
@@ -70,6 +74,22 @@ final class MysqlOptionValidatorTest extends TestCase
             MysqlOptions::create(connectTimeout: 0),
             'The MySQL connect timeout must be at least one second.',
         ];
+        yield 'statement timeout of zero seconds' => [
+            MysqlOptions::create(statementTimeout: 0.0),
+            $statementTimeout,
+        ];
+        yield 'statement timeout below a millisecond' => [
+            MysqlOptions::create(statementTimeout: 0.0009),
+            $statementTimeout,
+        ];
+        yield 'infinite statement timeout' => [
+            MysqlOptions::create(statementTimeout: INF),
+            $statementTimeout,
+        ];
+        yield 'statement timeout that is no number' => [
+            MysqlOptions::create(statementTimeout: NAN),
+            $statementTimeout,
+        ];
         yield 'no connections' => [
             MysqlOptions::create(maxConnections: 0),
             'The MySQL pool must allow at least one connection.',
@@ -104,6 +124,9 @@ final class MysqlOptionValidatorTest extends TestCase
         ];
         yield 'offset time zone and collation' => [
             MysqlOptions::create(collation: 'utf8mb4_unicode_ci', timezone: '+08:00'),
+        ];
+        yield 'shortest statement timeout' => [
+            MysqlOptions::create(statementTimeout: 0.001),
         ];
         yield 'named time zone through a Unix socket' => [
             MysqlOptions::create(host: 'localhost', timezone: 'Asia/Shanghai'),

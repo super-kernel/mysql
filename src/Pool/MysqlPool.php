@@ -101,6 +101,7 @@ final class MysqlPool
                     $connection,
                     $pool,
                     new DateTimeZone($option->timezone ?? date_default_timezone_get()),
+                    $option->statementTimeout,
                 );
             } catch (Throwable $exception) {
                 try {

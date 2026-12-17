@@ -17,11 +17,11 @@ The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6
 ## What it provides
 
 - Named connection settings declared as `MysqlConfig` items, one of them the default.
-- `MysqlFactory::get($name)`, which returns the current coroutine's `Database`: SQL with bound values, rows in native types, and nested transactions.
+- `MysqlFactory::get($name)`, which returns the current coroutine's `Database`: SQL with bound values, rows in native types, nested transactions, and statement timeouts that also end the statement at the server.
 - `EntityManager`, which finds, counts, saves, and deletes objects mapped by the `Table`, `Column`, and `Id` attributes, and turns the rows of any SQL into such objects.
 - One pool per configuration item, with the limits and policies of its `PoolOption`; a clean connection serves the next coroutine.
 - Rollback of a transaction left open, and retirement of a connection that lost its link or was used natively, when its coroutine ends.
-- Validation of host, port, database, credentials, charset, collation, time zone, timeout, and pool limits before any connection is opened.
+- Validation of host, port, database, credentials, charset, collation, time zone, timeouts, and pool limits before any connection is opened.
 
 It does not provide:
 
@@ -144,7 +144,7 @@ It prints `Hello from MySQL`.
 | --- | --- | --- |
 | `SuperKernel\Attribute\Configuration` | Attribute | Declares the `MysqlConfig` source class and marks each method that returns an item, with `default: true` for the default. |
 | `SuperKernel\Contract\MultipleConfigInterface` | Interface | Implemented by the source class whose methods return named items. |
-| `SuperKernel\Mysql\Config\MysqlConfig` | Class | One server's pool option, host, port, database, credentials, charset, collation, time zone, and connect timeout. |
+| `SuperKernel\Mysql\Config\MysqlConfig` | Class | One server's pool option, host, port, database, credentials, charset, collation, time zone, connect timeout, and statement timeout. |
 | `SuperKernel\Mysql\Factory\MysqlConnectionFactory` | Class | The connection factory to put in each item's `PoolOption`. |
 | `SuperKernel\Mysql\Factory\MysqlFactory` | Class | `get($name)` returns the coroutine's `Database` for an item. |
 | `SuperKernel\Mysql\Database` | Class | `select()`, `selectOne()`, `scalar()`, `execute()`, `lastInsertId()`, `transaction()`, `beginTransaction()`, `commit()`, `rollBack()`, `inTransaction()`, `transactionLevel()`, `timeZone()`, and `pdo()` on the coroutine's connection. |
@@ -165,6 +165,7 @@ It prints `Hello from MySQL`.
 - What SQL leaves in a session, such as user variables, `SET SESSION` values, temporary tables, and locks, stays with the connection for the coroutines that borrow it next; undo it before the coroutine ends, or change the session through `pdo()`, which retires the connection.
 - MySQL prepares every statement, one per call. Bindings are a list for `?` or a map for `:name` of `null`, scalars, `DateTimeInterface` values, and `BackedEnum` cases, sent as their values; a float must be finite. Dates are exchanged in the item's `timezone`, or in PHP's default zone without one, as `Database::timeZone()` returns. Rows hold integers and floats natively, and DECIMAL, date and time, and JSON columns as strings. `execute()` returns the number of rows that changed. A failed statement raises `MysqlQueryException`.
 - When the server ends a transaction itself, as on a deadlock or with a statement that commits implicitly, its later statements, savepoints, and commit raise `MysqlQueryException` with SQLSTATE `25000` until it is rolled back to where it began. A `transaction()` callback must commit or roll back only the transactions it begins, or `transaction()` raises `LogicException`.
+- A statement may wait for PHP's `mysqlnd.net_read_timeout`, a day by default, unless the item sets a `statementTimeout` in seconds, such as `statementTimeout: 30.0`, or the call its own, such as `$database->select($sql, $bindings, timeout: 300.0)`. The item's timeout also covers beginning, committing, and rolling back a transaction. A statement that takes longer raises `MysqlQueryException` with SQLSTATE `HYT00`; its connection is closed, which rolls back its transaction, and a short-lived second connection ends the statement at the server. The coroutine gets no new connection, and a write outside a transaction, or a commit, can still have taken effect, so check before repeating it.
 - `save()` inserts an entity whose generated id is null or not initialized, which then receives its AUTO_INCREMENT value, and updates any other; an id that MySQL does not generate needs `#[Id(generated: false)]`, `insert()`, and `update()`. Entity operations use the coroutine's database of their item and so share its transaction. A criterion must suit its column, such as an int for an integer column, or it raises `InvalidArgumentException`, and an entity that `query()` read without all its columns cannot be updated. A JSON column maps to an array, so an empty JSON object reads as a list. An invalid mapping raises `SuperKernel\Mysql\Exception\EntityMappingException` when the class is first used.
 - An unknown name raises `SuperKernel\Config\Exception\ConfigurationNotFoundException` with `No MySQL configuration item is registered for this name.`; invalid settings raise `SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException`, for example `The MySQL TCP port must be between 1 and 65535.`, before a pool is created.
 - After `MysqlPool::close()`, which runs inside a coroutine, every borrow raises `The MySQL pool is closed.` Configuration items are found in the build metadata: run `skernel build` again after adding, removing, or changing them, or start with `skernel run`, which builds first.

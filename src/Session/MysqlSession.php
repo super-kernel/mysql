@@ -7,6 +7,7 @@ namespace SuperKernel\Mysql\Session;
 use DateTimeZone;
 use LogicException;
 use Pdo\Mysql;
+use PDOException;
 use SuperKernel\Mysql\Connection\MysqlConnection;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
@@ -34,22 +35,22 @@ final class MysqlSession
 
     /**
      * @param PoolInterface<MysqlConnection> $pool
-     * @param DateTimeZone                   $timeZone The zone in which dates are exchanged with MySQL
+     * @param DateTimeZone                   $timeZone         The zone in which dates are exchanged with MySQL
+     * @param float|null                     $statementTimeout Seconds that a statement may take unless it has its own
+     *                                                         timeout; null sets no limit
      */
     public function __construct(
         private readonly MysqlConnection $connection,
         private readonly PoolInterface   $pool,
         public readonly DateTimeZone     $timeZone,
+        public readonly ?float           $statementTimeout = null,
     )
     {
         $this->owner = Coroutine::getCid();
     }
 
-    /**
-     * @throws LogicException           When the session has finished, or another coroutine uses it
-     * @throws MysqlConnectionException When the connection is not established
-     */
-    public function pdo(): Mysql
+    /** @throws LogicException When the session has finished, or another coroutine uses it */
+    public function assertOwned(): void
     {
         if ($this->closed) {
             throw new LogicException('The MySQL session has already finished.');
@@ -61,8 +62,42 @@ final class MysqlSession
                 'The MySQL database belongs to another coroutine; get one in this coroutine from MysqlFactory.',
             );
         }
+    }
+
+    /**
+     * @throws LogicException           When the session has finished, or another coroutine uses it
+     * @throws MysqlConnectionException When the connection is not established, or a timeout closed it
+     */
+    public function pdo(): Mysql
+    {
+        $this->assertOwned();
 
         return $this->connection->pdo();
+    }
+
+    /**
+     * Prepare for abort(), which can end a statement at the server only when the server thread is known before.
+     *
+     * @throws MysqlConnectionException When the connection is not established, or a timeout closed it
+     * @throws PDOException             When the server does not answer
+     */
+    public function identify(): void
+    {
+        $this->connection->identify();
+    }
+
+    /** Give the connection up during a statement: close it, end the statement at the server, lose the transaction. */
+    public function abort(): void
+    {
+        $this->retire();
+        $this->loseTransaction();
+        $this->connection->abort();
+    }
+
+    /** Whether abort() closed the connection, which rolls back its transaction. */
+    public function aborted(): bool
+    {
+        return $this->connection->aborted();
     }
 
     /** Keep the connection from being reused, after its link broke or native access changed what it holds. */

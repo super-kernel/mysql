@@ -24,6 +24,7 @@ final class MysqlOptions
         ?string         $collation = null,
         ?string         $timezone = null,
         int             $connectTimeout = 1,
+        ?float          $statementTimeout = null,
         int             $maxConnections = 2,
         float           $waitTimeout = 0.5,
         HealthCheckMode $healthChecks = HealthCheckMode::OnBorrowAndReturn,
@@ -46,6 +47,7 @@ final class MysqlOptions
             collation: $collation,
             timezone: $timezone,
             connectTimeout: $connectTimeout,
+            statementTimeout: $statementTimeout,
         );
     }
 }

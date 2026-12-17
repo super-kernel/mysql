@@ -37,7 +37,7 @@ final class PdoConnector
         $dsn = 'mysql:host=' . $option->host . ';port=' . $option->port
             . (null === $option->database ? '' : ';dbname=' . $option->database)
             . ';charset=' . $option->charset;
-        $deadline = new ConnectDeadline($option->connectTimeout);
+        $deadline = new Deadline($option->connectTimeout);
 
         try {
             $pdo = new Mysql($dsn, $option->username, $option->password, [
@@ -45,7 +45,8 @@ final class PdoConnector
                 PDO::ATTR_EMULATE_PREPARES   => false,
                 PDO::ATTR_STRINGIFY_FETCHES  => false,
                 PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
-                PDO::ATTR_TIMEOUT            => $deadline->driverTimeout(),
+                // One second beyond the deadline, so that the deadline ends a slow setup in every phase.
+                PDO::ATTR_TIMEOUT            => $option->connectTimeout + (int) $deadline->armed(),
                 Mysql::ATTR_MULTI_STATEMENTS => false,
             ]);
 
