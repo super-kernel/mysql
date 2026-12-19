@@ -12,7 +12,7 @@
 composer require super-kernel/mysql
 ```
 
-The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6.3`, which SKERNEL builds into the project's PHP; connections are borrowed inside coroutines that run with Swoole's socket hooks. It uses `super-kernel/pool` for pooling and `super-kernel/config` to find the configuration, and needs SKERNEL to build the project.
+The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6.3`, which SKERNEL builds into the project's PHP; connections are borrowed inside coroutines that run with Swoole's socket hooks. It uses `super-kernel/pool` for pooling and `super-kernel/config` to find the configuration, and needs SKERNEL to build the project. The server must be MySQL 8.0 or later.
 
 ## What it provides
 
@@ -25,7 +25,7 @@ The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6
 
 It does not provide:
 
-- a query builder, schema migrations, or database servers other than MySQL;
+- a query builder, schema migrations, which [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) provides, or database servers other than MySQL;
 - relations, lazy loading, composite keys, or inheritance between entities;
 - read/write splitting, replicas, or failover;
 - a static proxy;
