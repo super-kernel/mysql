@@ -12,7 +12,7 @@
 composer require super-kernel/mysql
 ```
 
-本包需要 `pdo_mysql` 扩展和 `>=6.2.3 <6.3` 的 Swoole 扩展，SKERNEL 会把它们构建进项目的 PHP；连接在启用了 Swoole 套接字钩子的协程中借用。它使用 `super-kernel/pool` 进行池化，使用 `super-kernel/config` 查找配置，并需要 SKERNEL 构建项目。
+本包需要 `pdo_mysql` 扩展和 `>=6.2.3 <6.3` 的 Swoole 扩展，SKERNEL 会把它们构建进项目的 PHP；连接在启用了 Swoole 套接字钩子的协程中借用。它使用 `super-kernel/pool` 进行池化，使用 `super-kernel/config` 查找配置，并需要 SKERNEL 构建项目。服务器必须是 MySQL 8.0 或更高版本。
 
 ## 提供的能力
 
@@ -25,7 +25,7 @@ composer require super-kernel/mysql
 
 它不提供：
 
-- 查询构造器、数据库结构迁移，或 MySQL 以外的数据库服务器；
+- 查询构造器、数据库结构迁移（由 [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) 提供），或 MySQL 以外的数据库服务器；
 - 实体之间的关联、延迟加载、复合主键或继承；
 - 读写分离、副本或故障转移；
 - 静态代理；

@@ -77,9 +77,8 @@ final class ConnectionLifecycleTest extends CoroutineTestCase
             $first = self::connectionOf($pool, $config, static function (
                 Database $database,
             ) use ($pool, $killer): void {
-                $pool->get($killer)->execute('KILL ?', [
-                    $database->scalar('SELECT CONNECTION_ID()'),
-                ]);
+                // MySQL 9 accepts dynamic parameters only in DML statements.
+                $pool->get($killer)->execute('KILL ' . (int) $database->scalar('SELECT CONNECTION_ID()'));
 
                 try {
                     $database->scalar('SELECT 1');
