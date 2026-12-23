@@ -85,6 +85,8 @@ final class DeadlineTest extends CoroutineTestCase
 
                 self::assertFalse($deadline->expired(), 'A paused coroutine waits for nothing to cancel.');
                 self::assertFalse(Coroutine::sleep(3));
+                // The IDE assumes expired() is unchanged, but the deadline's coroutine expires it during the sleep.
+                /* @noinspection PhpConditionAlreadyCheckedInspection */
                 self::assertTrue($deadline->expired());
                 self::assertLessThan(1.0, microtime(true) - $start);
 
