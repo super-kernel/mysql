@@ -172,7 +172,7 @@ php bin/notes.php
 
 ## 文档
 
-开发者文档介绍了配置条目、SQL 与绑定值、事务、实体映射、连接复用、服务器中的套接字钩子、错误消息以及不要这样做的事项：[SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/components/mysql.zh-CN.md)。
+开发者文档介绍了配置条目、SQL 与绑定值、事务、实体映射、连接复用、服务器中的套接字钩子、错误消息以及不要这样做的事项：[SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/zh-CN/components/mysql.md)。
 
 ## 许可证
 

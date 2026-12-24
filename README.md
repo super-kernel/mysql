@@ -172,7 +172,7 @@ It prints `Hello from MySQL`.
 
 ## Documentation
 
-The developer documentation covers configuration items, SQL and bindings, transactions, entity mapping, connection reuse, socket hooks in servers, the error messages, and what not to do: [SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/components/mysql.md).
+The developer documentation covers configuration items, SQL and bindings, transactions, entity mapping, connection reuse, socket hooks in servers, the error messages, and what not to do: [SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/en/components/mysql.md).
 
 ## License
 
