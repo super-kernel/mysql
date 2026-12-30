@@ -10,8 +10,6 @@ use SuperKernel\Pool\Capacity\CoroutineCapacity;
 use SuperKernel\Pool\Config\PoolOption;
 use SuperKernel\Pool\Constants\HealthCheckMode;
 
-use function max;
-
 final class MysqlOptions
 {
     public static function create(
@@ -25,7 +23,7 @@ final class MysqlOptions
         ?string         $timezone = null,
         int             $connectTimeout = 1,
         ?float          $statementTimeout = null,
-        int             $maxConnections = 2,
+        int             $capacity = 2,
         float           $waitTimeout = 0.5,
         HealthCheckMode $healthChecks = HealthCheckMode::OnBorrowAndReturn,
     ): MysqlConfig
@@ -33,8 +31,7 @@ final class MysqlOptions
         return new MysqlConfig(
             poolOption: new PoolOption(
                 factory: new MysqlConnectionFactory(),
-                capacity: new CoroutineCapacity(max(1, $maxConnections)),
-                maxConnections: $maxConnections,
+                capacity: new CoroutineCapacity($capacity),
                 waitTimeout: $waitTimeout,
                 healthChecks: $healthChecks,
             ),

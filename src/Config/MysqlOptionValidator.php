@@ -13,7 +13,11 @@ use function preg_match;
 use function str_contains;
 use function trim;
 
-/** Validates connection settings without replacing the application's configuration object. */
+/**
+ * Validates connection settings without replacing the application's configuration object.
+ *
+ * @internal mysqlOptionLoader validates every item with it; use the loader instead
+ */
 final class MysqlOptionValidator
 {
     /** @throws InvalidMysqlConfigurationException When connection or pool settings are invalid */
@@ -93,18 +97,10 @@ final class MysqlOptionValidator
             );
         }
 
-        if (1 > $config->poolOption->maxConnections()) {
-            throw new InvalidMysqlConfigurationException('The MySQL pool must allow at least one connection.');
-        }
-
         if (!is_finite($config->poolOption->waitTimeout()) || 0 > $config->poolOption->waitTimeout()) {
             throw new InvalidMysqlConfigurationException(
                 'The MySQL pool wait timeout must be finite and non-negative.',
             );
-        }
-
-        if ($config->poolOption->capacity()->capacity() !== $config->poolOption->maxConnections()) {
-            throw new InvalidMysqlConfigurationException('The MySQL pool capacity must match its connection limit.');
         }
     }
 }

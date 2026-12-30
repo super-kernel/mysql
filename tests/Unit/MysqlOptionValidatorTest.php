@@ -90,17 +90,9 @@ final class MysqlOptionValidatorTest extends TestCase
             MysqlOptions::create(statementTimeout: NAN),
             $statementTimeout,
         ];
-        yield 'no connections' => [
-            MysqlOptions::create(maxConnections: 0),
-            'The MySQL pool must allow at least one connection.',
-        ];
         yield 'negative wait timeout' => [
             MysqlOptions::create(waitTimeout: -1.0),
             'The MySQL pool wait timeout must be finite and non-negative.',
-        ];
-        yield 'capacity unlike the limit' => [
-            new MysqlConfig(new PoolOption(new MysqlConnectionFactory(), new CoroutineCapacity(2), 1)),
-            'The MySQL pool capacity must match its connection limit.',
         ];
     }
 
@@ -117,7 +109,7 @@ final class MysqlOptionValidatorTest extends TestCase
     public static function validOptions(): iterable
     {
         yield 'defaults' => [
-            new MysqlConfig(new PoolOption(new MysqlConnectionFactory(), new CoroutineCapacity(1), 1)),
+            new MysqlConfig(new PoolOption(new MysqlConnectionFactory(), new CoroutineCapacity(1))),
         ];
         yield 'no database' => [
             MysqlOptions::create(database: null),

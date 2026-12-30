@@ -46,7 +46,7 @@ final class OptionDiscoveryTest extends TestCase
             $factory->get('missing');
             self::fail('An unknown name must fail without loading an item.');
         } catch (ConfigurationNotFoundException $exception) {
-            self::assertSame('No MySQL configuration item is registered for this name.', $exception->getMessage());
+            self::assertSame('No MySQL configuration item is named "missing".', $exception->getMessage());
             self::assertSame([], $source->calls);
         }
 

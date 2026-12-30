@@ -234,7 +234,7 @@ final class MysqlPoolTest extends CoroutineTestCase
     /** @throws Throwable When borrowing fails otherwise */
     public function testAPoolOptionServesOneItem(): void
     {
-        $poolOption = new PoolOption(new FailingConnectionFactory(), new CoroutineCapacity(1), 1);
+        $poolOption = new PoolOption(new FailingConnectionFactory(), new CoroutineCapacity(1));
         $first = new MysqlConfig($poolOption);
         $second = new MysqlConfig($poolOption, port: 2);
 

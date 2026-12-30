@@ -295,7 +295,7 @@ final class DatabaseTest extends CoroutineTestCase
     /** @throws Throwable When a statement fails otherwise */
     public function testADeadlockedTransactionRunsNothingMoreUntilRolledBack(): void
     {
-        $config = MysqlServer::config(maxConnections: 3);
+        $config = MysqlServer::config(capacity: 3);
         $pool = new MysqlPool();
 
         $this->runCoroutine(static function () use ($pool, $config): void {
