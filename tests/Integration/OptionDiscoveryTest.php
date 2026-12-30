@@ -8,12 +8,8 @@ use LogicException;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 use PHPUnit\Framework\TestCase;
-use ReflectionClass;
 use ReflectionException;
 use SuperKernel;
-use SuperKernel\Annotator\AnnotationCollector;
-use SuperKernel\Annotator\Model\AttributeMetadata;
-use SuperKernel\Annotator\Model\PackageAnnotations;
 use SuperKernel\Config\Exception\ConfigurationNotFoundException;
 use SuperKernel\Context\ApplicationContext;
 use SuperKernel\Contract\ConfigInterface;
@@ -27,6 +23,7 @@ use SuperKernel\Mysql\Pool\MysqlPool;
 use SuperKernel\Mysql\Tests\Fixture\MysqlConfigurationItems;
 use SuperKernel\Mysql\Tests\Fixture\MysqlServiceConsumer;
 use SuperKernel\Mysql\Tests\Fixture\SingleMysqlConfiguration;
+use SuperKernel\Testing\TestContainer;
 use Throwable;
 
 #[RunTestsInSeparateProcesses]
@@ -140,16 +137,6 @@ final class OptionDiscoveryTest extends TestCase
     private function container(?string $source = null): Container
     {
         $classes = [
-            SuperKernel\Di\Definer\ProviderDefiner::class,
-            SuperKernel\Di\Definer\FactoryDefiner::class,
-            SuperKernel\Di\Definer\ClassDefiner::class,
-            SuperKernel\Di\Resolver\FactoryResolver::class,
-            SuperKernel\Di\Resolver\ProviderResolver::class,
-            SuperKernel\Di\Resolver\ClassResolver::class,
-            SuperKernel\Di\Resolver\PropertyResolver::class,
-            SuperKernel\Di\Resolver\MethodResolver::class,
-            SuperKernel\Di\PropertyHandler\AutowiredPropertyHandler::class,
-            SuperKernel\Reflector\Provider\ReflectorProvider::class,
             SuperKernel\Config\Provider\ConfigProvider::class,
             SuperKernel\Mysql\Factory\MysqlFactory::class,
             SuperKernel\Mysql\Pool\MysqlPool::class,
@@ -160,17 +147,7 @@ final class OptionDiscoveryTest extends TestCase
             $classes[] = $source;
         }
 
-        $metadata = [];
-
-        foreach ($classes as $class) {
-            foreach (new ReflectionClass($class)->getAttributes() as $attribute) {
-                $metadata[$class][] = new AttributeMetadata($attribute->newInstance());
-            }
-        }
-
-        $container = new Container(new AnnotationCollector([
-            new PackageAnnotations('super-kernel/mysql-test', null, $metadata, [], []),
-        ]));
+        $container = TestContainer::create($classes);
         ApplicationContext::setContainer($container);
 
         return $container;
