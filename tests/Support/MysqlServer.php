@@ -24,7 +24,7 @@ final class MysqlServer
 {
     /** @param int|null $proxy The local port of a proxy to the server; null connects directly */
     public static function config(
-        int             $maxConnections = 2,
+        int             $capacity = 2,
         ?string         $timezone = null,
         ?string         $collation = null,
         HealthCheckMode $healthChecks = HealthCheckMode::OnBorrowAndReturn,
@@ -75,7 +75,7 @@ final class MysqlServer
             collation: $collation,
             timezone: $timezone,
             statementTimeout: $statementTimeout,
-            maxConnections: $maxConnections,
+            capacity: $capacity,
             healthChecks: $healthChecks,
         );
     }

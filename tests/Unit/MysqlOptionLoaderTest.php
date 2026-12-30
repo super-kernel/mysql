@@ -38,9 +38,20 @@ final class MysqlOptionLoaderTest extends TestCase
         ]));
 
         $this->expectException(ConfigurationNotFoundException::class);
-        $this->expectExceptionMessageIs('No MySQL configuration item is registered for this name.');
+        $this->expectExceptionMessageIs('No MySQL configuration item is named "missing".');
 
         $loader->get('missing');
+    }
+
+    /** @throws ContainerExceptionInterface When no default item exists, as the test expects */
+    public function testAMissingDefaultItemIsNotFound(): void
+    {
+        $loader = new MysqlOptionLoader(new ConfigurationRegistry([]));
+
+        $this->expectException(ConfigurationNotFoundException::class);
+        $this->expectExceptionMessageIs('No default MySQL configuration item is declared.');
+
+        $loader->get();
     }
 
     /** @throws ContainerExceptionInterface When the item is rejected, as the test expects */
