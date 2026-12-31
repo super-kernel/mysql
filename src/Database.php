@@ -13,6 +13,7 @@ use PDOStatement;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
 use SuperKernel\Mysql\Session\MysqlSession;
+use SuperKernel\Mysql\Session\TransactionCallbacks;
 use SuperKernel\Mysql\Statement\BoundedCommand;
 use SuperKernel\Mysql\Statement\StatementExecutor;
 use Throwable;
@@ -164,11 +165,14 @@ final readonly class Database
     }
 
     /**
-     * Commit the transaction, or release the innermost savepoint.
+     * Commit the transaction, or release the innermost savepoint, whose afterCommit and afterRollBack callbacks then
+     * belong to the enclosing level. Committing the outermost transaction runs its afterCommit callbacks.
      *
      * @throws LogicException      When no transaction is active
      * @throws MysqlQueryException When MySQL refuses the commit or takes longer than the item's timeout, or the server
      *                             ended the transaction, which then stays open here until it is rolled back
+     * @throws Throwable           When an afterCommit callback fails, which the commit survives: the first failure,
+     *                             once every callback ran
      */
     public function commit(): void
     {
@@ -191,15 +195,30 @@ final readonly class Database
         });
 
         $session->leaveTransaction();
+
+        if (1 < $level) {
+            $session->callbacks->release($level);
+
+            return;
+        }
+
+        $failure = TransactionCallbacks::invoke($session->callbacks->commit());
+
+        if (null !== $failure) {
+            throw $failure;
+        }
     }
 
     /**
-     * Roll back the transaction, or roll back to the innermost savepoint. The level drops even when this fails, and a
-     * failed rollback to a savepoint leaves the rest of the transaction unable to run statements until it is rolled
-     * back to where it began.
+     * Roll back the transaction, or roll back to the innermost savepoint, and run the afterRollBack callbacks of that
+     * level. The level drops even when this fails, and a failed rollback to a savepoint leaves the rest of the
+     * transaction unable to run statements until it is rolled back to where it began.
      *
-     * @throws LogicException      When no transaction is active
+     * @throws LogicException      When no transaction is active, the coroutine has ended, or another coroutine uses
+     *                             this database
      * @throws MysqlQueryException When MySQL refuses the rollback or takes longer than the item's timeout
+     * @throws Throwable           When an afterRollBack callback fails after the rollback succeeded: the first
+     *                             failure, once every callback ran
      */
     public function rollBack(): void
     {
@@ -210,9 +229,10 @@ final readonly class Database
             throw new LogicException('No MySQL transaction is active.');
         }
 
-        try {
-            $session->assertOwned();
+        // Another coroutine must leave this coroutine's transaction as it is.
+        $session->assertOwned();
 
+        try {
             // Once the server ended the transaction, its savepoints are gone and nothing is left to roll back, as when
             // a timeout closed the connection.
             if (!$session->aborted() && (1 === $level || !$session->transactionLost())) {
@@ -232,6 +252,68 @@ final readonly class Database
             throw $exception;
         } finally {
             $session->leaveTransaction();
+            // The callbacks run however the rollback ended; a failure of the rollback itself takes precedence.
+            $failure = TransactionCallbacks::invoke($session->callbacks->rollBack($level));
+        }
+
+        if (null !== $failure) {
+            throw $failure;
+        }
+    }
+
+    /**
+     * Run the callback once the transaction commits: at the commit of the outermost transaction. A callback added in a
+     * savepoint passes to the enclosing level when the savepoint is released, and is dropped when its level is rolled
+     * back. Outside a transaction the callback runs at once.
+     *
+     * Callbacks run in the order they were added, each also after an earlier one failed. The commit stands either way;
+     * commit() raises the first failure once every callback ran.
+     *
+     * @param callable(): void $callback
+     *
+     * @throws LogicException When the coroutine has ended, or another coroutine uses this database
+     * @throws Throwable      When the callback fails, outside a transaction
+     */
+    public function afterCommit(callable $callback): void
+    {
+        $session = $this->session;
+        $session->assertOwned();
+        $level = $session->transactionLevel();
+
+        if (0 === $level) {
+            $callback();
+
+            return;
+        }
+
+        $session->callbacks->addCommit($level, $callback(...));
+    }
+
+    /**
+     * Run the callback when the transaction level that is active now is rolled back here, or the enclosing level after
+     * its savepoint was released, and when the coroutine ends with the level open, since closing its connection rolls
+     * the transaction back. A level is rolled back here also after the server ended the transaction itself, as on a
+     * deadlock or with a statement that commits implicitly, and after a commit that took longer than its timeout, so
+     * the callback runs even when the server committed the rows. Outside a transaction the callback is ignored.
+     *
+     * Callbacks run in the order they were added, innermost level first at the end of a coroutine, each also after an
+     * earlier one failed. rollBack() raises the first failure once every callback ran, unless the rollback itself
+     * failed; transaction() reports the failure that ended it instead. A failure at the end of the coroutine is raised
+     * by the pool's next borrow or by MysqlPool::close(), and a callback that runs then can no longer use this
+     * database.
+     *
+     * @param callable(): void $callback
+     *
+     * @throws LogicException When the coroutine has ended, or another coroutine uses this database
+     */
+    public function afterRollBack(callable $callback): void
+    {
+        $session = $this->session;
+        $session->assertOwned();
+        $level = $session->transactionLevel();
+
+        if (0 < $level) {
+            $session->callbacks->addRollBack($level, $callback(...));
         }
     }
 
@@ -246,7 +328,7 @@ final readonly class Database
      * @return T The callback's result
      *
      * @throws LogicException When the callback ended a transaction it did not begin or left one open
-     * @throws Throwable      When the callback, the commit, or beginning the transaction fails
+     * @throws Throwable      When the callback, beginning the transaction, the commit, or an afterCommit callback fails
      */
     public function transaction(callable $callback): mixed
     {
