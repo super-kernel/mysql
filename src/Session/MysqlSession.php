@@ -11,6 +11,7 @@ use PDOException;
 use SuperKernel\Mysql\Connection\MysqlConnection;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
+use SuperKernel\Mysql\Exception\TransactionCallbackException;
 use SuperKernel\Pool\Contract\PoolInterface;
 use Swoole\Coroutine;
 use Throwable;
@@ -167,8 +168,8 @@ final class MysqlSession
      * Return a clean connection to the pool; discard a retired one, or one with a transaction still open, which
      * closing rolls back, and then run the afterRollBack callbacks of the transaction, innermost level first.
      *
-     * @throws Throwable When returning or discarding the connection fails, or else the first afterRollBack callback
-     *                   that fails
+     * @throws TransactionCallbackException When an afterRollBack callback fails, with every failure
+     * @throws Throwable                    When returning or discarding the connection fails, which takes precedence
      */
     public function finish(): void
     {
@@ -199,11 +200,11 @@ final class MysqlSession
         } finally {
             // Closing the connection rolled back a transaction left open, so its rollback callbacks run, also when the
             // connection could not be discarded cleanly.
-            $failure = TransactionCallbacks::invoke($this->callbacks->abandon());
+            $failures = TransactionCallbacks::invoke($this->callbacks->abandon());
         }
 
-        if (null !== $failure) {
-            throw $failure;
+        if ([] !== $failures) {
+            throw new TransactionCallbackException(false, $failures);
         }
     }
 }

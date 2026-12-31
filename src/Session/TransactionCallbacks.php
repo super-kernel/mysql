@@ -91,20 +91,20 @@ final class TransactionCallbacks
      *
      * @param list<Closure(): void> $callbacks
      *
-     * @return Throwable|null The first failure, or null when every callback returned
+     * @return list<Throwable> Every failure, in the order the callbacks ran; none when every callback returned
      */
-    public static function invoke(array $callbacks): ?Throwable
+    public static function invoke(array $callbacks): array
     {
-        $failure = null;
+        $failures = [];
 
         foreach ($callbacks as $callback) {
             try {
                 $callback();
             } catch (Throwable $exception) {
-                $failure ??= $exception;
+                $failures[] = $exception;
             }
         }
 
-        return $failure;
+        return $failures;
     }
 }
