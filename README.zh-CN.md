@@ -12,12 +12,12 @@
 composer require super-kernel/mysql
 ```
 
-本包需要 `pdo_mysql` 扩展和 `>=6.2.3 <6.3` 的 Swoole 扩展，SKERNEL 会把它们构建进项目的 PHP；连接在启用了 Swoole 套接字钩子的协程中借用。它使用 `super-kernel/pool` 进行池化，使用 `super-kernel/config` 查找配置，并需要 SKERNEL 构建项目。服务器必须是 MySQL 8.0 或更高版本。
+本包需要 `pdo_mysql` 扩展和 `>=6.2.3 <6.3` 的 Swoole 扩展，SKERNEL 会把它们构建进项目的 PHP；连接在启用了 Swoole 套接字钩子的协程中借用。它使用 `super-kernel/pool` 进行池化，使用 `super-kernel/config` 查找配置，并需要 SKERNEL 构建项目。服务器必须是 MySQL 8.0.19 或更高版本。
 
 ## 提供的能力
 
 - 声明为 `MysqlConfig` 条目的命名连接设置，其中一个为默认条目。
-- `MysqlFactory::get($name)`：返回当前协程的 `Database`，提供带绑定值的 SQL、原生类型的结果行、可嵌套并能在提交或回滚之后运行回调的事务，以及会同时在服务器上终止语句的语句超时。
+- `MysqlFactory::get($name)`：返回当前协程的 `Database`，提供带绑定值或由不可变查询构造器构建的 SQL、原生类型的结果行、可嵌套并能在提交或回滚之后运行回调的事务，以及会同时在服务器上终止语句的语句超时。
 - `EntityManager`：查找、计数、保存和删除由 `Table`、`Column` 和 `Id` 注解映射的对象，并把任意 SQL 的结果行转换为这类对象。
 - 每个配置条目一个连接池，使用其 `PoolOption` 的上限和策略；干净的连接会继续服务下一个协程。
 - 协程结束时回滚仍未结束的事务，并废弃链路已断开或被原生使用过的连接。
@@ -25,7 +25,7 @@ composer require super-kernel/mysql
 
 它不提供：
 
-- 查询构造器、数据库结构迁移（由 [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) 提供），或 MySQL 以外的数据库服务器；
+- 数据库结构迁移（由 [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) 提供），或 MySQL 以外的数据库服务器；
 - 实体之间的关联、延迟加载、复合主键或继承；
 - 读写分离、副本或故障转移；
 - 静态代理；
@@ -146,7 +146,11 @@ php bin/notes.php
 | `SuperKernel\Mysql\Config\MysqlConfig` | 类 | 一台服务器的连接池选项、主机、端口、数据库、凭据、字符集、排序规则、时区、连接超时和语句超时。 |
 | `SuperKernel\Mysql\Factory\MysqlConnectionFactory` | 类 | 放入每个条目的 `PoolOption` 中的连接工厂。 |
 | `SuperKernel\Mysql\Factory\MysqlFactory` | 类 | `get($name)` 返回协程针对某个条目的 `Database`。 |
-| `SuperKernel\Mysql\Database` | 类 | 在协程的连接上提供 `select()`、`selectOne()`、`scalar()`、`execute()`、`lastInsertId()`、`transaction()`、`beginTransaction()`、`commit()`、`rollBack()`、`afterCommit()`、`afterRollBack()`、`inTransaction()`、`transactionLevel()`、`timeZone()` 和 `pdo()`。 |
+| `SuperKernel\Mysql\Database` | 类 | 在协程的连接上提供 `select()`、`selectOne()`、`scalar()`、`execute()`、`lastInsertId()`、`transaction()`、`beginTransaction()`、`commit()`、`rollBack()`、`afterCommit()`、`afterRollBack()`、`inTransaction()`、`transactionLevel()`、`timeZone()`、`pdo()`，以及开始一个 `QueryBuilder` 的 `table()` 和 `query()`。 |
+| `SuperKernel\Mysql\Query\QueryBuilder` | 类 | 协程数据库上的不可变查询：`select()`、`where()` 及其变体、连接、`groupBy()`、`having()`、`orderBy()`、`limit()`、`union()`、加锁、`get()`、`first()`、`value()`、`pluck()`、`count()` 及其他聚合、`paginate()`、`chunkById()`、`lazyById()`、`insert()`、`upsert()`、`update()`、`increment()`、`delete()`、`toSql()` 和 `bindings()`。 |
+| `SuperKernel\Mysql\Query\Expression` | 类 | 查询原样写入的、带 `?` 绑定的 SQL 文本，由 `Expression::raw($sql, $bindings)` 创建。 |
+| `SuperKernel\Mysql\Query\JoinClause` | 类 | 连接的条件，在其回调中用 `on()`、`orOn()`、`where()` 和 `orWhere()` 构建。 |
+| `SuperKernel\Mysql\Query\Page` | 类 | `paginate()` 返回的一页：`items`、`total`、`perPage`、`page` 和 `lastPage()`。 |
 | `SuperKernel\Mysql\EntityManager` | 类 | 为实体提供 `find()`、`findOneBy()`、`findBy()`、`count()`、`query()`、`save()`、`insert()`、`update()` 和 `delete()`。 |
 | `SuperKernel\Mysql\Attribute\Table` | 注解 | 把实体类映射到数据表，并可用 `connection:` 映射到命名条目。 |
 | `SuperKernel\Mysql\Attribute\Column` | 注解 | 把属性映射到列；未给出名称时，列名与属性名相同。 |
@@ -161,6 +165,7 @@ php bin/notes.php
 - 只能在协程中借用数据库；在其他地方，`get()` 会抛出 `SuperKernel\Pool\Exception\PoolException`，消息为 `MySQL connection acquisition requires an active Swoole coroutine.` 在第一次 `get()` 之前不会打开任何连接。
 - 只有借助 Swoole 的套接字钩子，PDO 等待 MySQL 时才不会阻塞。`Swoole\Coroutine\run()` 会启用这些钩子，但除非设置另有指定，Swoole 服务器启动的工作进程不带钩子：请在你的 `SwooleServerConfigInterface` 的 `settings()` 中加入 `Swoole\Constant::OPTION_HOOK_FLAGS => SWOOLE_HOOK_ALL`。缺少 TCP 钩子（对 `localhost` 而言是 Unix 套接字钩子）时，连接会抛出 `SuperKernel\Mysql\Exception\MysqlConnectionException`，其消息以 `A coroutine can use MySQL only with Swoole's socket hooks` 开头。
 - 协程对每个条目持有一个 `Database`，也就是一个连接，直到协程结束；之后干净的连接会归还给连接池，而仍有未结束事务的连接（关闭时会回滚该事务）、链路已断开的连接和调用过 `pdo()` 的连接都会被关闭。断开的连接要到之后的协程才会被替换，因此长时间运行的协程（例如消费循环）应当在短命的子协程中借用。
+- 由 `$database->table('orders')` 开始的查询运行在该 `Database` 上，因此与协程共享连接和事务。每个构建方法都返回一个新查询，旧查询保持不变：请保留结果，例如 `$query = $query->where(...)`。值始终以绑定方式传递。列可以是名称、`table.column`、`table.*` 或 `*`，可带 `AS alias`；其他 SQL 文本必须写成 `Expression`，否则会抛出 `InvalidArgumentException`。与 `null` 比较同样会抛出该异常，因为它不匹配任何行：请使用 `whereNull()`。没有条件的 `update()`、`increment()`、`decrement()` 和 `delete()` 会抛出 `LogicException`，消息为 `A MySQL update or delete without a condition needs ->all().`，除非调用了 `all()`。`offset()` 需要 `limit()`。`union()` 中的每个查询保留自己的排序和限制；要对合并后的行排序，请通过 `fromSub()`。`chunkById()` 和 `lazyById()` 会自行排序和限制查询。`upsert()` 写出以插入行为别名的 `INSERT ... ON DUPLICATE KEY UPDATE`，这是 MySQL 8.0.19 引入的写法。
 - `Database` 属于它的协程：在其他协程中使用它会抛出 `LogicException`，消息为 `The MySQL database belongs to another coroutine; get one in this coroutine from MysqlFactory.`；它的协程结束之后再使用，消息为 `The MySQL session has already finished.`
 - SQL 留在会话中的状态，例如用户变量、`SET SESSION` 的值、临时表和锁，会随连接留给之后借用它的协程；请在协程结束之前撤销它，或者通过 `pdo()` 修改会话，这样连接会被废弃。
 - MySQL 会预处理每一条语句，每次调用执行一条。绑定值是对应 `?` 的列表或对应 `:name` 的映射，取值可以是 `null`、标量、`DateTimeInterface` 值，以及按其值发送的 `BackedEnum` 成员；浮点数必须是有限值。日期按条目的 `timezone` 交换，没有设置时按 PHP 的默认时区，即 `Database::timeZone()` 返回的时区。结果行中的整数和浮点数是原生类型，DECIMAL、日期时间和 JSON 列是字符串。`execute()` 返回发生变化的行数。语句失败时抛出 `MysqlQueryException`。

@@ -13,6 +13,7 @@ use PDOStatement;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
 use SuperKernel\Mysql\Exception\TransactionCallbackException;
+use SuperKernel\Mysql\Query\QueryBuilder;
 use SuperKernel\Mysql\Session\MysqlSession;
 use SuperKernel\Mysql\Session\TransactionCallbacks;
 use SuperKernel\Mysql\Statement\BoundedCommand;
@@ -127,6 +128,23 @@ final readonly class Database
             $timeout,
             static fn(PDOStatement $statement): int => $statement->rowCount(),
         );
+    }
+
+    /**
+     * Start a query on a table of this database: a table or schema.table, optionally with AS alias, or with the alias
+     * given. The query runs here, in this coroutine and its transaction.
+     *
+     * @throws InvalidArgumentException When the table or the alias is not accepted
+     */
+    public function table(string $table, ?string $alias = null): QueryBuilder
+    {
+        return new QueryBuilder($this)->from($table, $alias);
+    }
+
+    /** Start a query on this database without a table, for fromSub() or a SELECT of expressions alone. */
+    public function query(): QueryBuilder
+    {
+        return new QueryBuilder($this);
     }
 
     /** @return string The AUTO_INCREMENT value that the latest statement generated, or 0 when it generated none */
