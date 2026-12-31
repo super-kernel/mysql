@@ -290,11 +290,11 @@ final readonly class Database
     }
 
     /**
-     * Run the callback when the transaction level that is active now ends without a commit: when it is rolled back, or
-     * the enclosing level after its savepoint was released, and when the coroutine ends with the transaction open,
-     * since closing its connection rolls the transaction back. It also runs when the server ended the transaction
-     * itself, as on a deadlock or with a statement that commits implicitly, and after a commit that took longer than
-     * its timeout and so has an unknown outcome. Outside a transaction the callback is ignored.
+     * Run the callback when the transaction level that is active now is rolled back here, or the enclosing level after
+     * its savepoint was released, and when the coroutine ends with the level open, since closing its connection rolls
+     * the transaction back. A level is rolled back here also after the server ended the transaction itself, as on a
+     * deadlock or with a statement that commits implicitly, and after a commit that took longer than its timeout, so
+     * the callback runs even when the server committed the rows. Outside a transaction the callback is ignored.
      *
      * Callbacks run in the order they were added, innermost level first at the end of a coroutine, each also after an
      * earlier one failed. rollBack() raises the first failure once every callback ran, unless the rollback itself
