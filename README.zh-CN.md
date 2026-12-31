@@ -4,7 +4,7 @@
 
 # SuperKernel MySQL
 
-`super-kernel/mysql` 为 SuperKernel 协程提供池化的 MySQL 连接，既可以配合 SQL 与绑定值使用，也可以配合由注解映射到数据表的实体类使用。
+`super-kernel/mysql` 为 SuperKernel 协程提供池化的 MySQL 连接，既可以配合 SQL 与绑定值使用，也可以配合不可变查询构造器使用；[`super-kernel/orm`](https://github.com/super-kernel/orm) 在其上把实体类映射到数据表。
 
 ## 安装
 
@@ -18,7 +18,6 @@ composer require super-kernel/mysql
 
 - 声明为 `MysqlConfig` 条目的命名连接设置，其中一个为默认条目。
 - `MysqlFactory::get($name)`：返回当前协程的 `Database`，提供带绑定值或由不可变查询构造器构建的 SQL、原生类型的结果行、可嵌套并能在提交或回滚之后运行回调的事务，以及会同时在服务器上终止语句的语句超时。
-- `EntityManager`：查找、计数、保存和删除由 `Table`、`Column` 和 `Id` 注解映射的对象，并把任意 SQL 的结果行转换为这类对象。
 - 每个配置条目一个连接池，使用其 `PoolOption` 的上限和策略；干净的连接会继续服务下一个协程。
 - 协程结束时回滚仍未结束的事务，并废弃链路已断开或被原生使用过的连接。
 - 在打开任何连接之前校验主机、端口、数据库、凭据、字符集、排序规则、时区、超时和连接池的等待超时。
@@ -26,7 +25,7 @@ composer require super-kernel/mysql
 它不提供：
 
 - 数据库结构迁移（由 [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) 提供），或 MySQL 以外的数据库服务器；
-- 实体之间的关联、延迟加载、复合主键或继承；
+- 映射到数据表的实体（由 [`super-kernel/orm`](https://github.com/super-kernel/orm) 提供）；
 - 读写分离、副本或故障转移；
 - 静态代理；
 - 一次调用执行多条语句，或模拟的预处理语句；
@@ -71,41 +70,14 @@ final class MysqlConfigurations implements MultipleConfigInterface
 }
 ```
 
-把一张数据表映射到一个类。将它保存为 `src/Entity/Note.php`：
+在协程中使用它。将脚本保存为 `bin/notes.php`：
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-namespace Src\Entity;
-
-use SuperKernel\Mysql\Attribute\Column;
-use SuperKernel\Mysql\Attribute\Id;
-use SuperKernel\Mysql\Attribute\Table;
-
-#[Table('notes')]
-final class Note
-{
-    #[Id]
-    #[Column]
-    public ?int $id = null;
-
-    #[Column]
-    public string $text;
-}
-```
-
-在协程中同时使用两者。将脚本保存为 `bin/notes.php`：
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use Src\Entity\Note;
 use SuperKernel\Context\ApplicationContext;
-use SuperKernel\Mysql\EntityManager;
 use SuperKernel\Mysql\Factory\MysqlFactory;
 use SuperKernel\Mysql\Pool\MysqlPool;
 
@@ -118,11 +90,11 @@ run(static function (): void {
     $database = $container->get(MysqlFactory::class)->get();
     $database->execute('CREATE TABLE IF NOT EXISTS notes (id INT AUTO_INCREMENT PRIMARY KEY, text VARCHAR(200) NOT NULL)');
 
-    $note = new Note();
-    $note->text = 'Hello from MySQL';
-    $container->get(EntityManager::class)->save($note);
+    $id = (int) $database->table('notes')->insertGetId([
+        'text' => 'Hello from MySQL',
+    ]);
 
-    echo $database->scalar('SELECT text FROM notes WHERE id = ?', [$note->id]), PHP_EOL;
+    echo $database->table('notes')->where('id', $id)->value('text'), PHP_EOL;
 
     $container->get(MysqlPool::class)->close();
 });
@@ -151,10 +123,6 @@ php bin/notes.php
 | `SuperKernel\Mysql\Query\Expression` | 类 | 查询原样写入的、带 `?` 绑定的 SQL 文本，由 `Expression::raw($sql, $bindings)` 创建。 |
 | `SuperKernel\Mysql\Query\JoinClause` | 类 | 连接的条件，在其回调中用 `on()`、`orOn()`、`where()` 和 `orWhere()` 构建。 |
 | `SuperKernel\Mysql\Query\Page` | 类 | `paginate()` 返回的一页：`items`、`total`、`perPage`、`page` 和 `lastPage()`。 |
-| `SuperKernel\Mysql\EntityManager` | 类 | 为实体提供 `find()`、`findOneBy()`、`findBy()`、`count()`、`query()`、`save()`、`insert()`、`update()` 和 `delete()`。 |
-| `SuperKernel\Mysql\Attribute\Table` | 注解 | 把实体类映射到数据表，并可用 `connection:` 映射到命名条目。 |
-| `SuperKernel\Mysql\Attribute\Column` | 注解 | 把属性映射到列；未给出名称时，列名与属性名相同。 |
-| `SuperKernel\Mysql\Attribute\Id` | 注解 | 标记主键列；`generated: false` 声明一个不由 MySQL 生成的主键。 |
 | `SuperKernel\Mysql\Pool\MysqlPool` | 类 | 拥有各个连接池；`close()` 关闭所有连接池。 |
 | `SuperKernel\Mysql\Config\MysqlOptionLoader` | 类 | `get($name)` 返回经过校验的配置条目。 |
 | `SuperKernel\Mysql\Exception\MysqlQueryException` | 异常 | 报告失败的语句，附带其 `sqlState`，以及 `driverCode` 中的 MySQL 错误号。 |
@@ -172,13 +140,12 @@ php bin/notes.php
 - 当服务器自行结束事务时，例如发生死锁或执行了会隐式提交的语句，该事务之后的语句、保存点和提交都会抛出 SQLSTATE 为 `25000` 的 `MysqlQueryException`，直到它回滚到开始之处。`transaction()` 的回调只能提交或回滚它自己开始的事务，否则 `transaction()` 会抛出 `LogicException`。
 - `afterCommit($callback)` 在最外层事务提交之后运行回调，在事务之外则立即运行；`afterRollBack($callback)` 在当前这一层在此被回滚时运行回调，或者在协程结束而这一层仍未结束时运行；服务器结束了事务或提交超时之后，这一层同样要在此回滚，因此即使服务器已经提交了这些行，它的回调也会运行。在事务之外它会被忽略。在保存点中添加的回调会在保存点释放时交给外层，回滚则丢弃这一层的 `afterCommit` 回调。每个回调都会运行，即使之前的回调失败；这些失败会合并为一个 `TransactionCallbackException` 抛出：提交之后由 `commit()` 和 `transaction()` 抛出，在事务之外由 `afterCommit()` 抛出，由 `rollBack()` 抛出（除非回滚本身失败），协程结束时由连接池的下一次借用或 `MysqlPool::close()` 抛出；`transaction()` 报告结束它的那个失败，而不是其回滚回调的失败。它的 `committed` 表明事务是否已提交，`failures` 按顺序列出每个失败。它不是 `MysqlQueryException`，因此重试死锁事务的循环永远不会再次运行一个已提交的事务。
 - 语句最长可能等待 PHP 的 `mysqlnd.net_read_timeout`，默认为一天，除非条目设置了以秒为单位的 `statementTimeout`，例如 `statementTimeout: 30.0`，或者调用自带超时，例如 `$database->select($sql, $bindings, timeout: 300.0)`。条目的超时也适用于开始、提交和回滚事务。超过时限的语句会抛出 SQLSTATE 为 `HYT00` 的 `MysqlQueryException`；它的连接会被关闭，事务随之回滚，并由另一个短暂的连接在服务器上终止该语句。该协程不会得到新的连接；事务之外的写入或提交仍有可能已经生效，重复执行之前请先检查。
-- `save()` 会插入生成型主键为 null 或未初始化的实体，随后该实体获得其 AUTO_INCREMENT 值，其他实体则会被更新；不由 MySQL 生成的主键需要 `#[Id(generated: false)]`、`insert()` 和 `update()`。实体操作使用协程中其条目的数据库，因此与它共享事务。条件值必须与它的列相符，例如整数列要用 int，否则抛出 `InvalidArgumentException`；`query()` 读出时缺少部分列的实体不能被更新。JSON 列映射为数组，因此空的 JSON 对象会读成列表。无效的映射会在首次使用该类时抛出 `SuperKernel\Mysql\Exception\EntityMappingException`。
 - 未知名称会抛出 `SuperKernel\Config\Exception\ConfigurationNotFoundException`，消息中给出该名称，例如 `No MySQL configuration item is named "reporting".`；无效的设置会在创建连接池之前抛出 `SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException`，例如 `The MySQL TCP port must be between 1 and 65535.`
 - 在协程中调用 `MysqlPool::close()` 之后，每次借用都会抛出 `The MySQL pool is closed.` 配置条目从构建元数据中发现：添加、删除或修改它们之后，请重新运行 `skernel build`，或者用会先构建的 `skernel run` 启动。
 
 ## 文档
 
-开发者文档介绍了配置条目、SQL 与绑定值、事务、实体映射、连接复用、服务器中的套接字钩子、错误消息以及不要这样做的事项：[SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/zh-CN/components/mysql.md)。
+开发者文档介绍了配置条目、SQL 与绑定值、事务、连接复用、服务器中的套接字钩子、错误消息以及不要这样做的事项：[SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/zh-CN/components/mysql.md)。
 
 ## 许可证
 

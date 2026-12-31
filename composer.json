@@ -7,16 +7,15 @@
         "php": ">=8.4.27 <8.5",
         "ext-pdo": "*",
         "ext-pdo_mysql": "*",
-        "ext-reflection": "*",
         "ext-swoole": ">=6.2.3 <6.3",
         "psr/container": "^2.0.2",
         "super-kernel/attribute": "self.version",
         "super-kernel/config": "self.version",
         "super-kernel/contract": "self.version",
-        "super-kernel/pool": "self.version",
-        "super-kernel/reflector": "self.version"
+        "super-kernel/pool": "self.version"
     },
     "require-dev": {
+        "ext-reflection": "*",
         "friendsofphp/php-cs-fixer": "^3.95.27",
         "phpunit/phpunit": "^13.4.5",
         "super-kernel/annotator": "self.version",
