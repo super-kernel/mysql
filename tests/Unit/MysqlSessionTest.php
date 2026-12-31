@@ -12,6 +12,7 @@ use ReflectionProperty;
 use RuntimeException;
 use SuperKernel\Mysql\Connection\MysqlConnection;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
+use SuperKernel\Mysql\Exception\TransactionCallbackException;
 use SuperKernel\Mysql\Session\MysqlSession;
 use SuperKernel\Mysql\Tests\Fixture\MysqlOptions;
 use SuperKernel\Mysql\Tests\Fixture\RecordingPool;
@@ -105,26 +106,41 @@ final class MysqlSessionTest extends TestCase
         self::assertSame([], $pool->released);
     }
 
-    /** @throws Throwable When finishing fails with anything but the first callback failure */
-    public function testRaisesTheFirstFailingRollBackCallbackOnceEveryCallbackRan(): void
+    /** @throws Throwable When finishing fails with anything but the callback failures */
+    public function testRaisesEveryFailingRollBackCallbackOnceEveryCallbackRan(): void
     {
         $pool = new RecordingPool(new MysqlConnection(MysqlOptions::create()));
         $session = new MysqlSession($pool->connection, $pool, new DateTimeZone('UTC'));
-        $first = new RuntimeException('first');
+        $inner = new RuntimeException('inner');
+        $outer = new RuntimeException('outer');
         $ran = false;
         $session->enterTransaction();
-        $session->callbacks->addRollBack(1, static function () use ($first): never {
-            throw $first;
+        $session->callbacks->addRollBack(1, static function () use ($outer): never {
+            throw $outer;
         });
         $session->callbacks->addRollBack(1, static function () use (&$ran): void {
             $ran = true;
         });
+        $session->enterTransaction();
+        $session->callbacks->addRollBack(2, static function () use ($inner): never {
+            throw $inner;
+        });
 
         try {
             $session->finish();
-            self::fail('The first callback failure must propagate.');
-        } catch (RuntimeException $exception) {
-            self::assertSame($first, $exception);
+            self::fail('The callback failures must propagate.');
+        } catch (TransactionCallbackException $exception) {
+            self::assertFalse($exception->committed);
+            self::assertSame([
+                $inner,
+                $outer,
+            ], $exception->failures);
+            self::assertSame($inner, $exception->getPrevious());
+            self::assertSame(
+                'The MySQL transaction ended without a commit here, and 2 afterRollBack callbacks failed; the first'
+                . ' failed with: inner',
+                $exception->getMessage(),
+            );
         }
 
         self::assertTrue($ran);

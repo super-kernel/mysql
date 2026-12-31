@@ -22,7 +22,7 @@ final class TransactionCallbacksTest extends TestCase
 
         $callbacks->release(2);
 
-        self::assertNull(TransactionCallbacks::invoke($callbacks->rollBack(1)));
+        self::assertSame([], TransactionCallbacks::invoke($callbacks->rollBack(1)));
         self::assertSame([
             'outer rollback',
             'inner rollback',
@@ -38,7 +38,7 @@ final class TransactionCallbacksTest extends TestCase
         $callbacks->addRollBack(1, self::record($log, 'rollback'));
         $callbacks->addCommit(1, self::record($log, 'second'));
 
-        self::assertNull(TransactionCallbacks::invoke($callbacks->commit()));
+        self::assertSame([], TransactionCallbacks::invoke($callbacks->commit()));
         self::assertSame([
             'first',
             'second',
@@ -55,12 +55,12 @@ final class TransactionCallbacksTest extends TestCase
         $callbacks->addCommit(2, self::record($log, 'inner commit'));
         $callbacks->addRollBack(2, self::record($log, 'inner rollback'));
 
-        self::assertNull(TransactionCallbacks::invoke($callbacks->rollBack(2)));
+        self::assertSame([], TransactionCallbacks::invoke($callbacks->rollBack(2)));
         self::assertSame([
             'inner rollback',
         ], $log);
 
-        self::assertNull(TransactionCallbacks::invoke($callbacks->commit()));
+        self::assertSame([], TransactionCallbacks::invoke($callbacks->commit()));
         self::assertSame([
             'inner rollback',
             'outer commit',
@@ -77,7 +77,7 @@ final class TransactionCallbacksTest extends TestCase
         $callbacks->addRollBack(1, self::record($log, 'level 1, second'));
         $callbacks->addRollBack(3, self::record($log, 'level 3'));
 
-        self::assertNull(TransactionCallbacks::invoke($callbacks->abandon()));
+        self::assertSame([], TransactionCallbacks::invoke($callbacks->abandon()));
         self::assertSame([
             'level 3',
             'level 2',
@@ -87,22 +87,27 @@ final class TransactionCallbacksTest extends TestCase
         self::assertSame([], $callbacks->commit());
     }
 
-    public function testRunsEveryCallbackAndReturnsTheFirstFailure(): void
+    public function testRunsEveryCallbackAndReturnsEveryFailureInOrder(): void
     {
         $log = [];
         $first = new RuntimeException('first');
 
-        $failure = TransactionCallbacks::invoke([
+        $second = new RuntimeException('second');
+
+        $failures = TransactionCallbacks::invoke([
             static function () use ($first): never {
                 throw $first;
             },
             self::record($log, 'runs after a failure'),
-            static function (): never {
-                throw new RuntimeException('second');
+            static function () use ($second): never {
+                throw $second;
             },
         ]);
 
-        self::assertSame($first, $failure);
+        self::assertSame([
+            $first,
+            $second,
+        ], $failures);
         self::assertSame([
             'runs after a failure',
         ], $log);

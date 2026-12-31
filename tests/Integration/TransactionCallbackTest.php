@@ -10,6 +10,7 @@ use RuntimeException;
 use SuperKernel\Mysql\Config\MysqlConfig;
 use SuperKernel\Mysql\Database;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
+use SuperKernel\Mysql\Exception\TransactionCallbackException;
 use SuperKernel\Mysql\Pool\MysqlPool;
 use SuperKernel\Mysql\Tests\Support\CoroutineTestCase;
 use SuperKernel\Mysql\Tests\Support\MysqlServer;
@@ -44,8 +45,17 @@ final class TransactionCallbackTest extends CoroutineTestCase
                     throw $cause;
                 });
                 self::fail('A callback that runs at once must raise its failure.');
-            } catch (RuntimeException $exception) {
-                self::assertSame($cause, $exception);
+            } catch (TransactionCallbackException $exception) {
+                self::assertTrue($exception->committed);
+                self::assertSame([
+                    $cause,
+                ], $exception->failures);
+                self::assertSame($cause, $exception->getPrevious());
+                self::assertSame(
+                    'The MySQL transaction committed, but 1 afterCommit callback failed; the first failed with:'
+                    . ' callback failed',
+                    $exception->getMessage(),
+                );
             }
         });
     }
@@ -197,10 +207,11 @@ final class TransactionCallbackTest extends CoroutineTestCase
             $database->execute('DROP TABLE IF EXISTS callback_kept');
             $database->execute('CREATE TABLE callback_kept (id INT PRIMARY KEY)');
             $first = new RuntimeException('first');
+            $second = new RuntimeException('second');
             $ran = false;
 
             try {
-                $database->transaction(static function (Database $database) use ($first, &$ran): void {
+                $database->transaction(static function (Database $database) use ($first, $second, &$ran): void {
                     $database->execute('INSERT INTO callback_kept VALUES (1)');
                     $database->afterCommit(static function () use ($first): never {
                         throw $first;
@@ -208,13 +219,18 @@ final class TransactionCallbackTest extends CoroutineTestCase
                     $database->afterCommit(static function () use (&$ran): void {
                         $ran = true;
                     });
-                    $database->afterCommit(static function (): never {
-                        throw new RuntimeException('second');
+                    $database->afterCommit(static function () use ($second): never {
+                        throw $second;
                     });
                 });
-                self::fail('The first callback failure must propagate.');
-            } catch (RuntimeException $exception) {
-                self::assertSame($first, $exception);
+                self::fail('The callback failures must propagate.');
+            } catch (TransactionCallbackException $exception) {
+                self::assertTrue($exception->committed);
+                self::assertSame([
+                    $first,
+                    $second,
+                ], $exception->failures);
+                self::assertSame($first, $exception->getPrevious());
             }
 
             self::assertTrue($ran);
@@ -262,11 +278,56 @@ final class TransactionCallbackTest extends CoroutineTestCase
             try {
                 $database->rollBack();
                 self::fail('rollBack() must raise the failure of a callback.');
-            } catch (RuntimeException $exception) {
-                self::assertSame($rollBackFailure, $exception);
+            } catch (TransactionCallbackException $exception) {
+                self::assertFalse($exception->committed);
+                self::assertSame([
+                    $rollBackFailure,
+                ], $exception->failures);
             }
 
             self::assertFalse($database->inTransaction());
+        });
+    }
+
+    /** @throws Throwable When a statement or the pool fails */
+    public function testADeadlockOfACallbackAfterTheCommitIsNoFailureOfTheTransaction(): void
+    {
+        $this->withPool(static function (MysqlPool $pool, MysqlConfig $config): void {
+            $database = $pool->get($config);
+            $database->execute('DROP TABLE IF EXISTS callback_orders');
+            $database->execute('CREATE TABLE callback_orders (id INT AUTO_INCREMENT PRIMARY KEY)');
+            $deadlock = new MysqlQueryException('Deadlock found when trying to get lock', '40001', 1213);
+            $attempts = 0;
+            $outcome = null;
+
+            // The retry loop of the documentation retries only a transaction's own deadlock.
+            try {
+                for ($attempt = 1; ; ++$attempt) {
+                    try {
+                        ++$attempts;
+                        $database->transaction(static function (Database $database) use ($deadlock): void {
+                            $database->execute('INSERT INTO callback_orders VALUES ()');
+                            $database->afterCommit(static function () use ($deadlock): never {
+                                throw $deadlock;
+                            });
+                        });
+
+                        break;
+                    } catch (MysqlQueryException $exception) {
+                        if ('40001' !== $exception->sqlState || 3 === $attempt) {
+                            throw $exception;
+                        }
+                    }
+                }
+            } catch (TransactionCallbackException $exception) {
+                $outcome = $exception;
+            }
+
+            self::assertSame(1, $attempts);
+            self::assertInstanceOf(TransactionCallbackException::class, $outcome);
+            self::assertTrue($outcome->committed);
+            self::assertSame($deadlock, $outcome->getPrevious());
+            self::assertSame(1, $database->scalar('SELECT COUNT(*) FROM callback_orders'));
         });
     }
 
@@ -347,8 +408,11 @@ final class TransactionCallbackTest extends CoroutineTestCase
             try {
                 $pool->get($config);
                 self::fail('The next borrow must raise the failure of a callback at the end of a coroutine.');
-            } catch (RuntimeException $exception) {
-                self::assertSame($cause, $exception);
+            } catch (TransactionCallbackException $exception) {
+                self::assertFalse($exception->committed);
+                self::assertSame([
+                    $cause,
+                ], $exception->failures);
             }
         });
     }
