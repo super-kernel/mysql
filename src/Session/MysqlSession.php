@@ -33,6 +33,9 @@ final class MysqlSession
 
     private readonly int $owner;
 
+    /** The callbacks that the open transaction levels run when they commit or roll back */
+    public readonly TransactionCallbacks $callbacks;
+
     /**
      * @param PoolInterface<MysqlConnection> $pool
      * @param DateTimeZone                   $timeZone         The zone in which dates are exchanged with MySQL
@@ -47,6 +50,7 @@ final class MysqlSession
     )
     {
         $this->owner = Coroutine::getCid();
+        $this->callbacks = new TransactionCallbacks();
     }
 
     /** @throws LogicException When the session has finished, or another coroutine uses it */
@@ -161,9 +165,10 @@ final class MysqlSession
 
     /**
      * Return a clean connection to the pool; discard a retired one, or one with a transaction still open, which
-     * closing rolls back.
+     * closing rolls back, and then run the afterRollBack callbacks of the transaction, innermost level first.
      *
-     * @throws Throwable When returning or discarding the connection fails
+     * @throws Throwable When returning or discarding the connection fails, or else the first afterRollBack callback
+     *                   that fails
      */
     public function finish(): void
     {
@@ -189,6 +194,16 @@ final class MysqlSession
             return;
         }
 
-        $this->pool->discard($this->connection);
+        try {
+            $this->pool->discard($this->connection);
+        } finally {
+            // Closing the connection rolled back a transaction left open, so its rollback callbacks run, also when the
+            // connection could not be discarded cleanly.
+            $failure = TransactionCallbacks::invoke($this->callbacks->abandon());
+        }
+
+        if (null !== $failure) {
+            throw $failure;
+        }
     }
 }

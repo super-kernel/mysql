@@ -17,7 +17,7 @@ composer require super-kernel/mysql
 ## 提供的能力
 
 - 声明为 `MysqlConfig` 条目的命名连接设置，其中一个为默认条目。
-- `MysqlFactory::get($name)`：返回当前协程的 `Database`，提供带绑定值的 SQL、原生类型的结果行、可嵌套的事务，以及会同时在服务器上终止语句的语句超时。
+- `MysqlFactory::get($name)`：返回当前协程的 `Database`，提供带绑定值的 SQL、原生类型的结果行、可嵌套并能在提交或回滚之后运行回调的事务，以及会同时在服务器上终止语句的语句超时。
 - `EntityManager`：查找、计数、保存和删除由 `Table`、`Column` 和 `Id` 注解映射的对象，并把任意 SQL 的结果行转换为这类对象。
 - 每个配置条目一个连接池，使用其 `PoolOption` 的上限和策略；干净的连接会继续服务下一个协程。
 - 协程结束时回滚仍未结束的事务，并废弃链路已断开或被原生使用过的连接。
@@ -146,7 +146,7 @@ php bin/notes.php
 | `SuperKernel\Mysql\Config\MysqlConfig` | 类 | 一台服务器的连接池选项、主机、端口、数据库、凭据、字符集、排序规则、时区、连接超时和语句超时。 |
 | `SuperKernel\Mysql\Factory\MysqlConnectionFactory` | 类 | 放入每个条目的 `PoolOption` 中的连接工厂。 |
 | `SuperKernel\Mysql\Factory\MysqlFactory` | 类 | `get($name)` 返回协程针对某个条目的 `Database`。 |
-| `SuperKernel\Mysql\Database` | 类 | 在协程的连接上提供 `select()`、`selectOne()`、`scalar()`、`execute()`、`lastInsertId()`、`transaction()`、`beginTransaction()`、`commit()`、`rollBack()`、`inTransaction()`、`transactionLevel()`、`timeZone()` 和 `pdo()`。 |
+| `SuperKernel\Mysql\Database` | 类 | 在协程的连接上提供 `select()`、`selectOne()`、`scalar()`、`execute()`、`lastInsertId()`、`transaction()`、`beginTransaction()`、`commit()`、`rollBack()`、`afterCommit()`、`afterRollBack()`、`inTransaction()`、`transactionLevel()`、`timeZone()` 和 `pdo()`。 |
 | `SuperKernel\Mysql\EntityManager` | 类 | 为实体提供 `find()`、`findOneBy()`、`findBy()`、`count()`、`query()`、`save()`、`insert()`、`update()` 和 `delete()`。 |
 | `SuperKernel\Mysql\Attribute\Table` | 注解 | 把实体类映射到数据表，并可用 `connection:` 映射到命名条目。 |
 | `SuperKernel\Mysql\Attribute\Column` | 注解 | 把属性映射到列；未给出名称时，列名与属性名相同。 |
@@ -164,6 +164,7 @@ php bin/notes.php
 - SQL 留在会话中的状态，例如用户变量、`SET SESSION` 的值、临时表和锁，会随连接留给之后借用它的协程；请在协程结束之前撤销它，或者通过 `pdo()` 修改会话，这样连接会被废弃。
 - MySQL 会预处理每一条语句，每次调用执行一条。绑定值是对应 `?` 的列表或对应 `:name` 的映射，取值可以是 `null`、标量、`DateTimeInterface` 值，以及按其值发送的 `BackedEnum` 成员；浮点数必须是有限值。日期按条目的 `timezone` 交换，没有设置时按 PHP 的默认时区，即 `Database::timeZone()` 返回的时区。结果行中的整数和浮点数是原生类型，DECIMAL、日期时间和 JSON 列是字符串。`execute()` 返回发生变化的行数。语句失败时抛出 `MysqlQueryException`。
 - 当服务器自行结束事务时，例如发生死锁或执行了会隐式提交的语句，该事务之后的语句、保存点和提交都会抛出 SQLSTATE 为 `25000` 的 `MysqlQueryException`，直到它回滚到开始之处。`transaction()` 的回调只能提交或回滚它自己开始的事务，否则 `transaction()` 会抛出 `LogicException`。
+- `afterCommit($callback)` 在最外层事务提交之后运行回调，在事务之外则立即运行；`afterRollBack($callback)` 在当前这一层没有提交就结束时运行回调：被回滚、被服务器结束、提交超时之后，或者协程结束时事务仍未结束。在事务之外它会被忽略。在保存点中添加的回调会在保存点释放时交给外层，回滚则丢弃这一层的 `afterCommit` 回调。每个回调都会运行，即使之前的回调失败；第一个失败由 `commit()` 或 `rollBack()` 抛出，协程结束时由连接池的下一次借用抛出，而当 `transaction()` 报告结束它的那个失败时则不抛出；提交依然有效。
 - 语句最长可能等待 PHP 的 `mysqlnd.net_read_timeout`，默认为一天，除非条目设置了以秒为单位的 `statementTimeout`，例如 `statementTimeout: 30.0`，或者调用自带超时，例如 `$database->select($sql, $bindings, timeout: 300.0)`。条目的超时也适用于开始、提交和回滚事务。超过时限的语句会抛出 SQLSTATE 为 `HYT00` 的 `MysqlQueryException`；它的连接会被关闭，事务随之回滚，并由另一个短暂的连接在服务器上终止该语句。该协程不会得到新的连接；事务之外的写入或提交仍有可能已经生效，重复执行之前请先检查。
 - `save()` 会插入生成型主键为 null 或未初始化的实体，随后该实体获得其 AUTO_INCREMENT 值，其他实体则会被更新；不由 MySQL 生成的主键需要 `#[Id(generated: false)]`、`insert()` 和 `update()`。实体操作使用协程中其条目的数据库，因此与它共享事务。条件值必须与它的列相符，例如整数列要用 int，否则抛出 `InvalidArgumentException`；`query()` 读出时缺少部分列的实体不能被更新。JSON 列映射为数组，因此空的 JSON 对象会读成列表。无效的映射会在首次使用该类时抛出 `SuperKernel\Mysql\Exception\EntityMappingException`。
 - 未知名称会抛出 `SuperKernel\Config\Exception\ConfigurationNotFoundException`，消息中给出该名称，例如 `No MySQL configuration item is named "reporting".`；无效的设置会在创建连接池之前抛出 `SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException`，例如 `The MySQL TCP port must be between 1 and 65535.`
