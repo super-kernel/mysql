@@ -4,7 +4,7 @@
 
 # SuperKernel MySQL
 
-`super-kernel/mysql` gives SuperKernel coroutines pooled MySQL connections, used with SQL and bound values or with entity classes that attributes map to tables.
+`super-kernel/mysql` gives SuperKernel coroutines pooled MySQL connections, used with SQL and bound values or with an immutable query builder; [`super-kernel/orm`](https://github.com/super-kernel/orm) maps entity classes to tables on them.
 
 ## Installation
 
@@ -18,7 +18,6 @@ The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6
 
 - Named connection settings declared as `MysqlConfig` items, one of them the default.
 - `MysqlFactory::get($name)`, which returns the current coroutine's `Database`: SQL with bound values or built by an immutable query builder, rows in native types, nested transactions with callbacks after their commit or rollback, and statement timeouts that also end the statement at the server.
-- `EntityManager`, which finds, counts, saves, and deletes objects mapped by the `Table`, `Column`, and `Id` attributes, and turns the rows of any SQL into such objects.
 - One pool per configuration item, with the limits and policies of its `PoolOption`; a clean connection serves the next coroutine.
 - Rollback of a transaction left open, and retirement of a connection that lost its link or was used natively, when its coroutine ends.
 - Validation of host, port, database, credentials, charset, collation, time zone, timeouts, and the pool's wait timeout before any connection is opened.
@@ -26,7 +25,7 @@ The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6
 It does not provide:
 
 - schema migrations, which [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) provides, or database servers other than MySQL;
-- relations, lazy loading, composite keys, or inheritance between entities;
+- entities mapped to tables, which [`super-kernel/orm`](https://github.com/super-kernel/orm) provides;
 - read/write splitting, replicas, or failover;
 - a static proxy;
 - several statements in one call, or emulated prepared statements;
@@ -71,41 +70,14 @@ final class MysqlConfigurations implements MultipleConfigInterface
 }
 ```
 
-Map a table to a class. Save it as `src/Entity/Note.php`:
+Use it inside a coroutine. Save the script as `bin/notes.php`:
 
 ```php
 <?php
 
 declare(strict_types=1);
 
-namespace Src\Entity;
-
-use SuperKernel\Mysql\Attribute\Column;
-use SuperKernel\Mysql\Attribute\Id;
-use SuperKernel\Mysql\Attribute\Table;
-
-#[Table('notes')]
-final class Note
-{
-    #[Id]
-    #[Column]
-    public ?int $id = null;
-
-    #[Column]
-    public string $text;
-}
-```
-
-Use both inside a coroutine. Save the script as `bin/notes.php`:
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use Src\Entity\Note;
 use SuperKernel\Context\ApplicationContext;
-use SuperKernel\Mysql\EntityManager;
 use SuperKernel\Mysql\Factory\MysqlFactory;
 use SuperKernel\Mysql\Pool\MysqlPool;
 
@@ -118,11 +90,11 @@ run(static function (): void {
     $database = $container->get(MysqlFactory::class)->get();
     $database->execute('CREATE TABLE IF NOT EXISTS notes (id INT AUTO_INCREMENT PRIMARY KEY, text VARCHAR(200) NOT NULL)');
 
-    $note = new Note();
-    $note->text = 'Hello from MySQL';
-    $container->get(EntityManager::class)->save($note);
+    $id = (int) $database->table('notes')->insertGetId([
+        'text' => 'Hello from MySQL',
+    ]);
 
-    echo $database->scalar('SELECT text FROM notes WHERE id = ?', [$note->id]), PHP_EOL;
+    echo $database->table('notes')->where('id', $id)->value('text'), PHP_EOL;
 
     $container->get(MysqlPool::class)->close();
 });
@@ -151,10 +123,6 @@ It prints `Hello from MySQL`.
 | `SuperKernel\Mysql\Query\Expression` | Class | SQL text with `?` bindings that a query writes as it is, from `Expression::raw($sql, $bindings)`. |
 | `SuperKernel\Mysql\Query\JoinClause` | Class | The condition of a join, built in its callback with `on()`, `orOn()`, `where()`, and `orWhere()`. |
 | `SuperKernel\Mysql\Query\Page` | Class | One page from `paginate()`: `items`, `total`, `perPage`, `page`, and `lastPage()`. |
-| `SuperKernel\Mysql\EntityManager` | Class | `find()`, `findOneBy()`, `findBy()`, `count()`, `query()`, `save()`, `insert()`, `update()`, and `delete()` for entities. |
-| `SuperKernel\Mysql\Attribute\Table` | Attribute | Maps an entity class to a table, and with `connection:` to a named item. |
-| `SuperKernel\Mysql\Attribute\Column` | Attribute | Maps a property to a column, named after the property unless a name is given. |
-| `SuperKernel\Mysql\Attribute\Id` | Attribute | Marks the id column; `generated: false` declares an id that MySQL does not generate. |
 | `SuperKernel\Mysql\Pool\MysqlPool` | Class | Owns the pools; `close()` shuts every pool down. |
 | `SuperKernel\Mysql\Config\MysqlOptionLoader` | Class | `get($name)` returns a validated configuration item. |
 | `SuperKernel\Mysql\Exception\MysqlQueryException` | Exception | Reports a failed statement with its `sqlState` and MySQL error number in `driverCode`. |
@@ -172,13 +140,12 @@ It prints `Hello from MySQL`.
 - When the server ends a transaction itself, as on a deadlock or with a statement that commits implicitly, its later statements, savepoints, and commit raise `MysqlQueryException` with SQLSTATE `25000` until it is rolled back to where it began. A `transaction()` callback must commit or roll back only the transactions it begins, or `transaction()` raises `LogicException`.
 - `afterCommit($callback)` runs the callback once the outermost transaction commits, and at once outside a transaction; `afterRollBack($callback)` runs it when the level that is active now is rolled back here, or when the coroutine ends with the level open; a level is rolled back here also after the server ended the transaction or a commit timed out, so its callbacks run even when the server committed the rows. Outside a transaction it is ignored. A callback added in a savepoint passes to the enclosing level when the savepoint is released, and a rollback drops the level's `afterCommit` callbacks. Every callback runs, also after one fails, and the failures are raised together as one `TransactionCallbackException`: by `commit()` and `transaction()` after the commit, by `afterCommit()` outside a transaction, by `rollBack()` unless the rollback itself failed, and by the pool's next borrow or `MysqlPool::close()` when the coroutine ended; `transaction()` reports the failure that ended it instead of its rollback callbacks'. Its `committed` says whether the transaction committed and its `failures` lists every failure in order. It is no `MysqlQueryException`, so a loop that retries a deadlocked transaction never runs a committed one again.
 - A statement may wait for PHP's `mysqlnd.net_read_timeout`, a day by default, unless the item sets a `statementTimeout` in seconds, such as `statementTimeout: 30.0`, or the call its own, such as `$database->select($sql, $bindings, timeout: 300.0)`. The item's timeout also covers beginning, committing, and rolling back a transaction. A statement that takes longer raises `MysqlQueryException` with SQLSTATE `HYT00`; its connection is closed, which rolls back its transaction, and a short-lived second connection ends the statement at the server. The coroutine gets no new connection, and a write outside a transaction, or a commit, can still have taken effect, so check before repeating it.
-- `save()` inserts an entity whose generated id is null or not initialized, which then receives its AUTO_INCREMENT value, and updates any other; an id that MySQL does not generate needs `#[Id(generated: false)]`, `insert()`, and `update()`. Entity operations use the coroutine's database of their item and so share its transaction. A criterion must suit its column, such as an int for an integer column, or it raises `InvalidArgumentException`, and an entity that `query()` read without all its columns cannot be updated. A JSON column maps to an array, so an empty JSON object reads as a list. An invalid mapping raises `SuperKernel\Mysql\Exception\EntityMappingException` when the class is first used.
 - An unknown name raises `SuperKernel\Config\Exception\ConfigurationNotFoundException` that names it, such as `No MySQL configuration item is named "reporting".`; invalid settings raise `SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException`, for example `The MySQL TCP port must be between 1 and 65535.`, before a pool is created.
 - After `MysqlPool::close()`, which runs inside a coroutine, every borrow raises `The MySQL pool is closed.` Configuration items are found in the build metadata: run `skernel build` again after adding, removing, or changing them, or start with `skernel run`, which builds first.
 
 ## Documentation
 
-The developer documentation covers configuration items, SQL and bindings, transactions, entity mapping, connection reuse, socket hooks in servers, the error messages, and what not to do: [SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/en/components/mysql.md).
+The developer documentation covers configuration items, SQL and bindings, transactions, connection reuse, socket hooks in servers, the error messages, and what not to do: [SuperKernel MySQL](https://github.com/super-kernel/.github/blob/main/docs/en/components/mysql.md).
 
 ## License
 

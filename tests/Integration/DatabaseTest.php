@@ -14,7 +14,7 @@ use SuperKernel\Mysql\Config\MysqlConfig;
 use SuperKernel\Mysql\Database;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
 use SuperKernel\Mysql\Pool\MysqlPool;
-use SuperKernel\Mysql\Tests\Fixture\Entity\MemberStatus;
+use SuperKernel\Mysql\Tests\Fixture\Query\TicketState;
 use SuperKernel\Mysql\Tests\Support\CoroutineTestCase;
 use SuperKernel\Mysql\Tests\Support\MysqlServer;
 use Swoole\Coroutine;
@@ -48,7 +48,7 @@ final class DatabaseTest extends CoroutineTestCase
                     '12.50',
                     true,
                     new DateTimeImmutable('2026-12-01 10:00:00.250000'),
-                    MemberStatus::Blocked,
+                    TicketState::Closed,
                     '{"team": "core"}',
                 ],
             ));
@@ -70,7 +70,7 @@ final class DatabaseTest extends CoroutineTestCase
                     'price'   => '12.50',
                     'flag'    => 1,
                     'seen_at' => '2026-12-01 10:00:00.250000',
-                    'state'   => 'blocked',
+                    'state'   => 'closed',
                     'payload' => '{"team": "core"}',
                 ],
                 [

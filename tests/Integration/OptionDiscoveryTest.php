@@ -16,7 +16,6 @@ use SuperKernel\Contract\ConfigInterface;
 use SuperKernel\Di\Container;
 use SuperKernel\Mysql\Config\MysqlConfig;
 use SuperKernel\Mysql\Config\MysqlOptionLoader;
-use SuperKernel\Mysql\EntityManager;
 use SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException;
 use SuperKernel\Mysql\Factory\MysqlFactory;
 use SuperKernel\Mysql\Pool\MysqlPool;
@@ -89,7 +88,6 @@ final class OptionDiscoveryTest extends TestCase
 
         self::assertSame($consumer->factory, $container->get(MysqlFactory::class));
         self::assertSame($consumer->pool, $container->get(MysqlPool::class));
-        self::assertSame($consumer->entities, $container->get(EntityManager::class));
         self::assertSame(0, $source->calls);
 
         $consumer->pool->close();
@@ -140,7 +138,6 @@ final class OptionDiscoveryTest extends TestCase
             SuperKernel\Config\Provider\ConfigProvider::class,
             SuperKernel\Mysql\Factory\MysqlFactory::class,
             SuperKernel\Mysql\Pool\MysqlPool::class,
-            SuperKernel\Mysql\EntityManager::class,
         ];
 
         if (null !== $source) {
