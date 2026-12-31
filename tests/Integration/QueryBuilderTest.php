@@ -387,6 +387,61 @@ final class QueryBuilderTest extends CoroutineTestCase
     }
 
     /** @throws Throwable When a statement or the pool fails */
+    public function testUpsertsReadTheRowUnqualifiedAndTheInsertedValueWithItsPrefix(): void
+    {
+        $this->withDatabase(static function (Database $database): void {
+            self::seed($database);
+            $tickets = $database->table('builder_tickets');
+            $rows = [
+                [
+                    'code'  => 'H1',
+                    'title' => 'first',
+                    'state' => 'open',
+                    'total' => '1.00',
+                ],
+                [
+                    'code'  => 'H2',
+                    'title' => 'second',
+                    'state' => 'open',
+                    'total' => '2.00',
+                ],
+            ];
+
+            self::assertSame(2, $tickets->upsert($rows));
+            // The statement inserts total, yet the unqualified name is the row's current total.
+            self::assertSame(4, $tickets->upsert($rows, [
+                'total' => Expression::raw('total + ?', [
+                    '10.00',
+                ]),
+            ]));
+            // Each row adds its own inserted total.
+            self::assertSame(4, $tickets->upsert([
+                [
+                    'total' => '5.00',
+                ] + $rows[0],
+                [
+                    'total' => '7.00',
+                ] + $rows[1],
+            ], [
+                'total' => Expression::raw('total + new_total'),
+                'title' => Expression::raw("CONCAT(title, '/', new_code)"),
+            ]));
+            self::assertSame([
+                [
+                    'code'  => 'H1',
+                    'title' => 'first/H1',
+                    'total' => '16.00',
+                ],
+                [
+                    'code'  => 'H2',
+                    'title' => 'second/H2',
+                    'total' => '19.00',
+                ],
+            ], $tickets->select('code', 'title', 'total')->where('code', 'like', 'H%')->orderBy('code')->get());
+        });
+    }
+
+    /** @throws Throwable When a statement or the pool fails */
     public function testBindsValuesOfEveryType(): void
     {
         $this->withDatabase(static function (Database $database): void {

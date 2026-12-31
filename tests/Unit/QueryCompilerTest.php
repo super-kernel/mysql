@@ -58,11 +58,11 @@ final class QueryCompilerTest extends TestCase
         );
     }
 
-    public function testUpsertsWithTheInsertedRowAsAnAlias(): void
+    public function testUpsertsWithTheInsertedRowAndItsColumnsAsAliases(): void
     {
         self::assertStatement(
-            'INSERT INTO `tickets` (`code`, `title`) VALUES (?, ?) AS `superkernel_row` ON DUPLICATE KEY UPDATE'
-            . ' `code` = `superkernel_row`.`code`, `title` = `superkernel_row`.`title`',
+            'INSERT INTO `tickets` (`code`, `title`) VALUES (?, ?) AS `superkernel_row` (`new_code`, `new_title`)'
+            . ' ON DUPLICATE KEY UPDATE `code` = `superkernel_row`.`new_code`, `title` = `superkernel_row`.`new_title`',
             [
                 'A1',
                 'first',
@@ -73,8 +73,9 @@ final class QueryCompilerTest extends TestCase
             ], null),
         );
         self::assertStatement(
-            'INSERT INTO `tickets` (`code`, `title`) VALUES (?, ?), (?, ?) AS `superkernel_row` ON DUPLICATE KEY UPDATE'
-            . ' `title` = `superkernel_row`.`title`, `edits` = edits + 1, `state` = ?',
+            'INSERT INTO `tickets` (`code`, `title`) VALUES (?, ?), (?, ?)'
+            . ' AS `superkernel_row` (`new_code`, `new_title`) ON DUPLICATE KEY UPDATE'
+            . ' `title` = `superkernel_row`.`new_title`, `edits` = edits + 1, `state` = ?',
             [
                 'A1',
                 'first',

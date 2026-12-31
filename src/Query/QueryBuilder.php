@@ -949,6 +949,11 @@ final readonly class QueryBuilder
      * Insert the rows, and update the row whose primary or unique key a row repeats: INSERT ... ON DUPLICATE KEY
      * UPDATE, with the inserted row as an alias. MySQL checks every unique key of the table, so no key is named.
      *
+     * In an Expression of the update, an unqualified column is the row's current value, as in update(), and
+     * `new_<column>` is the value that the statement inserts for that column, each row its own: `total + new_total`
+     * adds every row's inserted total. In a table that also has a column named `new_<column>`, MySQL refuses the
+     * ambiguous name; write the inserted value as `superkernel_row.new_<column>` there.
+     *
      * @param array<array-key, mixed>      $rows   One row keyed by column, or a list of such rows
      * @param array<array-key, mixed>|null $update The columns to update: a column name takes the inserted value, and a
      *                                             value keyed by its column, or an Expression, sets that value; null
