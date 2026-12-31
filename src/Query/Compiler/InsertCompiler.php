@@ -14,8 +14,10 @@ use SuperKernel\Mysql\Query\Clause\Target;
 use SuperKernel\Mysql\Query\Clause\Value;
 use SuperKernel\Mysql\Query\Expression;
 
+use function array_values;
 use function is_int;
 use function is_string;
+use function substr;
 
 /**
  * Writes an INSERT of rows, of a query's rows, or of rows that update the ones whose unique key they repeat.
@@ -26,6 +28,12 @@ final class InsertCompiler
 {
     /** The alias of the inserted row in ON DUPLICATE KEY UPDATE, which MySQL 8.0.19 introduced */
     private const string ROW = '`superkernel_row`';
+
+    /**
+     * The prefix of the inserted row's column aliases, which differ from the table's columns, so that an unqualified
+     * name in the update is the row's current value and `new_<column>` the inserted one.
+     */
+    private const string PREFIX = 'new_';
 
     /**
      * @param array<array-key, mixed> $rows One row keyed by column, or a list of such rows
@@ -80,11 +88,17 @@ final class InsertCompiler
     public static function upsert(QueryParts $parts, array $rows, ?array $update): Expression
     {
         [$columns, $values] = RowValues::of($rows);
+        $aliases = [];
         $assignments = [];
 
+        foreach ($columns as $column) {
+            // RowValues quotes plain names, which hold no backtick, so the name lies between the first and last one.
+            $aliases[$column] = Identifier::name(self::PREFIX . substr($column, 1, -1));
+        }
+
         if (null === $update) {
-            foreach ($columns as $column) {
-                $assignments[] = $column . ' = ' . self::ROW . '.' . $column;
+            foreach ($aliases as $column => $alias) {
+                $assignments[] = $column . ' = ' . self::ROW . '.' . $alias;
             }
         } elseif ([] === $update) {
             throw new InvalidArgumentException('A MySQL upsert needs at least one column to update, or null for all.');
@@ -101,8 +115,8 @@ final class InsertCompiler
                 throw new InvalidArgumentException('A MySQL upsert lists the columns to update by name.');
             }
 
-            $column = Identifier::name($value);
-            $assignments[] = $column . ' = ' . self::ROW . '.' . $column;
+            $assignments[] = Identifier::name($value) . ' = ' . self::ROW . '.'
+                . Identifier::name(self::PREFIX . $value);
         }
 
         return Fragments::join(
@@ -112,7 +126,9 @@ final class InsertCompiler
             RowValues::columnList($columns),
             'VALUES',
             $values,
-            'AS ' . self::ROW . ' ON DUPLICATE KEY UPDATE',
+            'AS ' . self::ROW,
+            RowValues::columnList(array_values($aliases)),
+            'ON DUPLICATE KEY UPDATE',
             Fragments::join(', ', ...$assignments),
         );
     }
