@@ -12,12 +12,12 @@
 composer require super-kernel/mysql
 ```
 
-The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6.3`, which SKERNEL builds into the project's PHP; connections are borrowed inside coroutines that run with Swoole's socket hooks. It uses `super-kernel/pool` for pooling and `super-kernel/config` to find the configuration, and needs SKERNEL to build the project. The server must be MySQL 8.0 or later.
+The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6.3`, which SKERNEL builds into the project's PHP; connections are borrowed inside coroutines that run with Swoole's socket hooks. It uses `super-kernel/pool` for pooling and `super-kernel/config` to find the configuration, and needs SKERNEL to build the project. The server must be MySQL 8.0.19 or later.
 
 ## What it provides
 
 - Named connection settings declared as `MysqlConfig` items, one of them the default.
-- `MysqlFactory::get($name)`, which returns the current coroutine's `Database`: SQL with bound values, rows in native types, nested transactions with callbacks after their commit or rollback, and statement timeouts that also end the statement at the server.
+- `MysqlFactory::get($name)`, which returns the current coroutine's `Database`: SQL with bound values or built by an immutable query builder, rows in native types, nested transactions with callbacks after their commit or rollback, and statement timeouts that also end the statement at the server.
 - `EntityManager`, which finds, counts, saves, and deletes objects mapped by the `Table`, `Column`, and `Id` attributes, and turns the rows of any SQL into such objects.
 - One pool per configuration item, with the limits and policies of its `PoolOption`; a clean connection serves the next coroutine.
 - Rollback of a transaction left open, and retirement of a connection that lost its link or was used natively, when its coroutine ends.
@@ -25,7 +25,7 @@ The package needs the `pdo_mysql` extension and the Swoole extension `>=6.2.3 <6
 
 It does not provide:
 
-- a query builder, schema migrations, which [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) provides, or database servers other than MySQL;
+- schema migrations, which [`super-kernel/mysql-migration`](https://github.com/super-kernel/mysql-migration) provides, or database servers other than MySQL;
 - relations, lazy loading, composite keys, or inheritance between entities;
 - read/write splitting, replicas, or failover;
 - a static proxy;
@@ -146,7 +146,11 @@ It prints `Hello from MySQL`.
 | `SuperKernel\Mysql\Config\MysqlConfig` | Class | One server's pool option, host, port, database, credentials, charset, collation, time zone, connect timeout, and statement timeout. |
 | `SuperKernel\Mysql\Factory\MysqlConnectionFactory` | Class | The connection factory to put in each item's `PoolOption`. |
 | `SuperKernel\Mysql\Factory\MysqlFactory` | Class | `get($name)` returns the coroutine's `Database` for an item. |
-| `SuperKernel\Mysql\Database` | Class | `select()`, `selectOne()`, `scalar()`, `execute()`, `lastInsertId()`, `transaction()`, `beginTransaction()`, `commit()`, `rollBack()`, `afterCommit()`, `afterRollBack()`, `inTransaction()`, `transactionLevel()`, `timeZone()`, and `pdo()` on the coroutine's connection. |
+| `SuperKernel\Mysql\Database` | Class | `select()`, `selectOne()`, `scalar()`, `execute()`, `lastInsertId()`, `transaction()`, `beginTransaction()`, `commit()`, `rollBack()`, `afterCommit()`, `afterRollBack()`, `inTransaction()`, `transactionLevel()`, `timeZone()`, `pdo()`, and `table()` and `query()`, which start a `QueryBuilder`, on the coroutine's connection. |
+| `SuperKernel\Mysql\Query\QueryBuilder` | Class | An immutable query of the coroutine's database: `select()`, `where()` and its variants, joins, `groupBy()`, `having()`, `orderBy()`, `limit()`, `union()`, locks, `get()`, `first()`, `value()`, `pluck()`, `count()` and other aggregates, `paginate()`, `chunkById()`, `lazyById()`, `insert()`, `upsert()`, `update()`, `increment()`, `delete()`, `toSql()`, and `bindings()`. |
+| `SuperKernel\Mysql\Query\Expression` | Class | SQL text with `?` bindings that a query writes as it is, from `Expression::raw($sql, $bindings)`. |
+| `SuperKernel\Mysql\Query\JoinClause` | Class | The condition of a join, built in its callback with `on()`, `orOn()`, `where()`, and `orWhere()`. |
+| `SuperKernel\Mysql\Query\Page` | Class | One page from `paginate()`: `items`, `total`, `perPage`, `page`, and `lastPage()`. |
 | `SuperKernel\Mysql\EntityManager` | Class | `find()`, `findOneBy()`, `findBy()`, `count()`, `query()`, `save()`, `insert()`, `update()`, and `delete()` for entities. |
 | `SuperKernel\Mysql\Attribute\Table` | Attribute | Maps an entity class to a table, and with `connection:` to a named item. |
 | `SuperKernel\Mysql\Attribute\Column` | Attribute | Maps a property to a column, named after the property unless a name is given. |
@@ -161,6 +165,7 @@ It prints `Hello from MySQL`.
 - Databases are borrowed only inside a coroutine; elsewhere `get()` raises `SuperKernel\Pool\Exception\PoolException` with `MySQL connection acquisition requires an active Swoole coroutine.` No connection is opened before the first `get()`.
 - PDO waits for MySQL without blocking only through Swoole's socket hooks. `Swoole\Coroutine\run()` enables them, but a Swoole server starts its workers without them unless its settings say otherwise: add `Swoole\Constant::OPTION_HOOK_FLAGS => SWOOLE_HOOK_ALL` to the `settings()` of your `SwooleServerConfigInterface`. Without the TCP hook, or the Unix socket hook for `localhost`, connecting raises `SuperKernel\Mysql\Exception\MysqlConnectionException` with a message that starts `A coroutine can use MySQL only with Swoole's socket hooks`.
 - A coroutine holds one `Database`, and so one connection, per item until it ends; a clean connection then returns to the pool, while one with a transaction left open, which closing rolls back, one that lost its link, and one whose `pdo()` was taken are closed. A lost connection is replaced only in a later coroutine, so a long-running coroutine, such as a consumer loop, should borrow in short-lived child coroutines.
+- A query from `$database->table('orders')` runs on that `Database`, so it shares the coroutine's connection and transaction. Every building method returns a new query and leaves the old one unchanged: keep the result, as in `$query = $query->where(...)`. Values are always bound. A column is a name, `table.column`, `table.*`, or `*`, optionally with `AS alias`, and other SQL text must be an `Expression`; anything else raises `InvalidArgumentException`. So does a comparison with `null`, which matches no row: use `whereNull()`. `update()`, `increment()`, `decrement()`, and `delete()` without a condition raise `LogicException` with `A MySQL update or delete without a condition needs ->all().` unless `all()` is called. An `offset()` needs a `limit()`. Each query of a `union()` keeps its own order and limit; order the united rows through `fromSub()`. `chunkById()` and `lazyById()` order and limit the query themselves. `upsert()` writes `INSERT ... ON DUPLICATE KEY UPDATE` with the inserted row as an alias, as MySQL 8.0.19 introduced.
 - A `Database` belongs to its coroutine: in another coroutine it raises `LogicException` with `The MySQL database belongs to another coroutine; get one in this coroutine from MysqlFactory.`, and after its coroutine ends with `The MySQL session has already finished.`
 - What SQL leaves in a session, such as user variables, `SET SESSION` values, temporary tables, and locks, stays with the connection for the coroutines that borrow it next; undo it before the coroutine ends, or change the session through `pdo()`, which retires the connection.
 - MySQL prepares every statement, one per call. Bindings are a list for `?` or a map for `:name` of `null`, scalars, `DateTimeInterface` values, and `BackedEnum` cases, sent as their values; a float must be finite. Dates are exchanged in the item's `timezone`, or in PHP's default zone without one, as `Database::timeZone()` returns. Rows hold integers and floats natively, and DECIMAL, date and time, and JSON columns as strings. `execute()` returns the number of rows that changed. A failed statement raises `MysqlQueryException`.
