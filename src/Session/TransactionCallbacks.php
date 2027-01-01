@@ -49,12 +49,22 @@ final class TransactionCallbacks
         unset($this->commit[$level], $this->rollBack[$level]);
     }
 
-    /** @return list<Closure(): void> The commit callbacks to run once the outermost transaction committed */
-    public function commit(): array
+    /**
+     * Take the commit callbacks of a level that committed as the outermost transaction. Its rollback callbacks are
+     * dropped, or pass to the level below, which only a rollback scope holds and whose rollback undoes the commit.
+     *
+     * @return list<Closure(): void> The commit callbacks to run now that the level committed
+     */
+    public function commit(int $level): array
     {
-        $callbacks = $this->commit[1] ?? [];
-        $this->commit = [];
-        $this->rollBack = [];
+        $callbacks = $this->commit[$level] ?? [];
+        unset($this->commit[$level]);
+
+        if (1 === $level) {
+            $this->rollBack = [];
+        } else {
+            $this->release($level);
+        }
 
         return $callbacks;
     }

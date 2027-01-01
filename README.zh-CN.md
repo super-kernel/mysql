@@ -21,6 +21,7 @@ composer require super-kernel/mysql
 - 每个配置条目一个连接池，使用其 `PoolOption` 的上限和策略；干净的连接会继续服务下一个协程。
 - 协程结束时回滚仍未结束的事务，并废弃链路已断开或被原生使用过的连接。
 - 在打开任何连接之前校验主机、端口、数据库、凭据、字符集、排序规则、时区、超时和连接池的等待超时。
+- `RollbackScope`：撤销测试在协程数据库上运行的一切，包括代码提交的事务，可配合任何测试框架使用，也可不用测试框架。
 
 它不提供：
 
@@ -123,6 +124,7 @@ php bin/notes.php
 | `SuperKernel\Mysql\Query\Expression` | 类 | 查询原样写入的、带 `?` 绑定的 SQL 文本，由 `Expression::raw($sql, $bindings)` 创建。 |
 | `SuperKernel\Mysql\Query\JoinClause` | 类 | 连接的条件，在其回调中用 `on()`、`orOn()`、`where()` 和 `orWhere()` 构建。 |
 | `SuperKernel\Mysql\Query\Page` | 类 | `paginate()` 返回的一页：`items`、`total`、`perPage`、`page` 和 `lastPage()`。 |
+| `SuperKernel\Mysql\Testing\RollbackScope` | 类 | `RollbackScope::run($database, $callback)`，或 `begin($database)` 与 `rollBack()`，在一个总会回滚的事务中运行测试对该数据库的操作。 |
 | `SuperKernel\Mysql\Pool\MysqlPool` | 类 | 拥有各个连接池；`close()` 关闭所有连接池。 |
 | `SuperKernel\Mysql\Config\MysqlOptionLoader` | 类 | `get($name)` 返回经过校验的配置条目。 |
 | `SuperKernel\Mysql\Exception\MysqlQueryException` | 异常 | 报告失败的语句，附带其 `sqlState`，以及 `driverCode` 中的 MySQL 错误号。 |
@@ -139,6 +141,7 @@ php bin/notes.php
 - MySQL 会预处理每一条语句，每次调用执行一条。绑定值是对应 `?` 的列表或对应 `:name` 的映射，取值可以是 `null`、标量、`DateTimeInterface` 值，以及按其值发送的 `BackedEnum` 成员；浮点数必须是有限值。日期按条目的 `timezone` 交换，没有设置时按 PHP 的默认时区，即 `Database::timeZone()` 返回的时区。结果行中的整数和浮点数是原生类型，DECIMAL、日期时间和 JSON 列是字符串。`execute()` 返回发生变化的行数。语句失败时抛出 `MysqlQueryException`。
 - 当服务器自行结束事务时，例如发生死锁或执行了会隐式提交的语句，该事务之后的语句、保存点和提交都会抛出 SQLSTATE 为 `25000` 的 `MysqlQueryException`，直到它回滚到开始之处。`transaction()` 的回调只能提交或回滚它自己开始的事务，否则 `transaction()` 会抛出 `LogicException`。
 - `afterCommit($callback)` 在最外层事务提交之后运行回调，在事务之外则立即运行；`afterRollBack($callback)` 在当前这一层在此被回滚时运行回调，或者在协程结束而这一层仍未结束时运行；服务器结束了事务或提交超时之后，这一层同样要在此回滚，因此即使服务器已经提交了这些行，它的回调也会运行。在事务之外它会被忽略。在保存点中添加的回调会在保存点释放时交给外层，回滚则丢弃这一层的 `afterCommit` 回调。每个回调都会运行，即使之前的回调失败；这些失败会合并为一个 `TransactionCallbackException` 抛出：提交之后由 `commit()` 和 `transaction()` 抛出，在事务之外由 `afterCommit()` 抛出，由 `rollBack()` 抛出（除非回滚本身失败），协程结束时由连接池的下一次借用或 `MysqlPool::close()` 抛出；`transaction()` 报告结束它的那个失败，而不是其回滚回调的失败。它的 `committed` 表明事务是否已提交，`failures` 按顺序列出每个失败。它不是 `MysqlQueryException`，因此重试死锁事务的循环永远不会再次运行一个已提交的事务。
+- `RollbackScope::run($database, fn(Database $database) => ...)` 在任何其他事务之外开启一个事务，运行回调，然后回滚它运行过的一切，回调失败时也是如此；`begin()` 和 `rollBack()` 分两步做同样的事。在同一协程中获取同一条目数据库的代码都运行在该作用域之内，并且看不到这个事务：`inTransaction()` 为 false，`transactionLevel()` 为 0，`commit()` 和 `rollBack()` 会抛出 `No MySQL transaction is active.`；代码自己的事务成为行为与事务一致的保存点，因此 `afterCommit` 回调会在其中最外层的事务提交时运行，在它们之外则立即运行。随后作用域的回滚会撤销这些提交，并在仍未结束的事务的回调之后，运行在代码事务之外添加的、以及由其提交保留下来的 `afterRollBack` 回调。在事务或另一个作用域之内开启作用域会抛出 `LogicException`。其他协程看不到作用域写入的内容，它持有的锁会一直保持到它回滚为止。会隐式提交的语句（例如 `CREATE TABLE`）会提交作用域在它之前运行的内容：之后的语句会抛出 SQLSTATE `25000`，回滚也会抛出，消息为 `The MySQL server ended the rollback scope's transaction, such as on a deadlock or with a statement that commits implicitly; what the scope ran before an implicit commit stays committed.` 请在作用域开始之前创建数据表。
 - 语句最长可能等待 PHP 的 `mysqlnd.net_read_timeout`，默认为一天，除非条目设置了以秒为单位的 `statementTimeout`，例如 `statementTimeout: 30.0`，或者调用自带超时，例如 `$database->select($sql, $bindings, timeout: 300.0)`。条目的超时也适用于开始、提交和回滚事务。超过时限的语句会抛出 SQLSTATE 为 `HYT00` 的 `MysqlQueryException`；它的连接会被关闭，事务随之回滚，并由另一个短暂的连接在服务器上终止该语句。该协程不会得到新的连接；事务之外的写入或提交仍有可能已经生效，重复执行之前请先检查。
 - 未知名称会抛出 `SuperKernel\Config\Exception\ConfigurationNotFoundException`，消息中给出该名称，例如 `No MySQL configuration item is named "reporting".`；无效的设置会在创建连接池之前抛出 `SuperKernel\Mysql\Exception\InvalidMysqlConfigurationException`，例如 `The MySQL TCP port must be between 1 and 65535.`
 - 在协程中调用 `MysqlPool::close()` 之后，每次借用都会抛出 `The MySQL pool is closed.` 配置条目从构建元数据中发现：添加、删除或修改它们之后，请重新运行 `skernel build`，或者用会先构建的 `skernel run` 启动。

@@ -12,6 +12,7 @@ use SuperKernel\Mysql\Connection\MysqlConnection;
 use SuperKernel\Mysql\Exception\MysqlConnectionException;
 use SuperKernel\Mysql\Exception\MysqlQueryException;
 use SuperKernel\Mysql\Exception\TransactionCallbackException;
+use SuperKernel\Mysql\Testing\RollbackScope;
 use SuperKernel\Pool\Contract\PoolInterface;
 use Swoole\Coroutine;
 use Throwable;
@@ -31,6 +32,9 @@ final class MysqlSession
     private int $transactionLevel = 0;
 
     private bool $transactionLost = false;
+
+    /** The rollback scope that holds the outermost transaction level, or null when none is open */
+    private ?RollbackScope $rollbackScope = null;
 
     private readonly int $owner;
 
@@ -115,6 +119,23 @@ final class MysqlSession
     public function transactionLevel(): int
     {
         return $this->transactionLevel;
+    }
+
+    /** @return int The transaction levels that a rollback scope holds beneath the ones that code opens: 0 or 1 */
+    public function baseLevel(): int
+    {
+        return null === $this->rollbackScope ? 0 : 1;
+    }
+
+    public function rollbackScope(): ?RollbackScope
+    {
+        return $this->rollbackScope;
+    }
+
+    /** Record the rollback scope that holds the outermost transaction level, or null once it rolled back. */
+    public function setRollbackScope(?RollbackScope $scope): void
+    {
+        $this->rollbackScope = $scope;
     }
 
     public function enterTransaction(): void
