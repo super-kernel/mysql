@@ -18,6 +18,7 @@ use SuperKernel\Mysql\Session\MysqlSession;
 use SuperKernel\Mysql\Session\TransactionCallbacks;
 use SuperKernel\Mysql\Statement\BoundedCommand;
 use SuperKernel\Mysql\Statement\StatementExecutor;
+use SuperKernel\Mysql\Testing\RollbackScope;
 use Throwable;
 
 /**
@@ -38,6 +39,10 @@ use Throwable;
  * and rolling back. The connection is then closed, which rolls back its transaction, and the server is asked to end the
  * statement; without a transaction, or on a commit, it can still have taken effect. Only another coroutine gets a new
  * connection.
+ *
+ * Inside a RollbackScope the database behaves as outside one, except that nothing it runs reaches the server for good:
+ * its transactions are savepoints of the scope's transaction, whose levels inTransaction() and transactionLevel() leave
+ * out, and the scope rolls everything back.
  */
 final readonly class Database
 {
@@ -198,8 +203,9 @@ final readonly class Database
     {
         $session = $this->session;
         $level = $session->transactionLevel();
+        $baseLevel = $session->baseLevel();
 
-        if (0 === $level) {
+        if ($baseLevel === $level) {
             throw new LogicException('No MySQL transaction is active.');
         }
 
@@ -216,13 +222,14 @@ final readonly class Database
 
         $session->leaveTransaction();
 
-        if (1 < $level) {
+        // Inside a rollback scope the outermost transaction of the code is a savepoint, which commits as a transaction.
+        if ($baseLevel + 1 < $level) {
             $session->callbacks->release($level);
 
             return;
         }
 
-        $failures = TransactionCallbacks::invoke($session->callbacks->commit());
+        $failures = TransactionCallbacks::invoke($session->callbacks->commit($level));
 
         if ([] !== $failures) {
             throw new TransactionCallbackException(true, $failures);
@@ -245,7 +252,7 @@ final readonly class Database
         $session = $this->session;
         $level = $session->transactionLevel();
 
-        if (0 === $level) {
+        if ($session->baseLevel() === $level) {
             throw new LogicException('No MySQL transaction is active.');
         }
 
@@ -284,7 +291,8 @@ final readonly class Database
     /**
      * Run the callback once the transaction commits: at the commit of the outermost transaction. A callback added in a
      * savepoint passes to the enclosing level when the savepoint is released, and is dropped when its level is rolled
-     * back. Outside a transaction the callback runs at once.
+     * back. Outside a transaction the callback runs at once. Inside a RollbackScope the same holds for the transactions
+     * that the code begins, whose outermost commit releases a savepoint of the scope.
      *
      * Callbacks run in the order they were added, each also after an earlier one failed. The commit stands either way;
      * commit() then raises a TransactionCallbackException that holds every failure and says that the transaction
@@ -302,7 +310,7 @@ final readonly class Database
         $session->assertOwned();
         $level = $session->transactionLevel();
 
-        if (0 === $level) {
+        if ($session->baseLevel() === $level) {
             $failures = TransactionCallbacks::invoke([
                 $callback(...),
             ]);
@@ -322,7 +330,9 @@ final readonly class Database
      * its savepoint was released, and when the coroutine ends with the level open, since closing its connection rolls
      * the transaction back. A level is rolled back here also after the server ended the transaction itself, as on a
      * deadlock or with a statement that commits implicitly, and after a commit that took longer than its timeout, so
-     * the callback runs even when the server committed the rows. Outside a transaction the callback is ignored.
+     * the callback runs even when the server committed the rows. Outside a transaction the callback is ignored. Inside
+     * a RollbackScope the scope's transaction is the outermost level, so a callback added outside the code's
+     * transactions, or held by the outermost one when it commits, runs when the scope rolls back.
      *
      * Callbacks run in the order they were added, innermost level first at the end of a coroutine, each also after an
      * earlier one failed. rollBack() then raises a TransactionCallbackException that holds every failure, unless the
@@ -389,15 +399,111 @@ final readonly class Database
         }
     }
 
+    /** Whether a transaction is open, not counting the transaction of a RollbackScope. */
     public function inTransaction(): bool
     {
-        return 0 < $this->session->transactionLevel();
+        return $this->session->baseLevel() < $this->session->transactionLevel();
     }
 
-    /** @return int The number of transactions and savepoints that are open */
+    /** @return int The number of transactions and savepoints that are open, not counting a RollbackScope's */
     public function transactionLevel(): int
     {
-        return $this->session->transactionLevel();
+        return $this->session->transactionLevel() - $this->session->baseLevel();
+    }
+
+    /**
+     * Open the transaction of a rollback scope, for RollbackScope::begin().
+     *
+     * @internal
+     *
+     * @throws LogicException      When a transaction or a rollback scope is open, the coroutine has ended, or another
+     *                             coroutine uses this database
+     * @throws MysqlQueryException When MySQL refuses the transaction or takes longer than the item's timeout
+     */
+    public function beginRollbackScope(RollbackScope $scope): void
+    {
+        $session = $this->session;
+        $session->assertOwned();
+
+        if (null !== $session->rollbackScope()) {
+            throw new LogicException('A rollback scope is already open on this MySQL database.');
+        }
+
+        if (0 < $session->transactionLevel()) {
+            throw new LogicException('A rollback scope must begin outside a MySQL transaction.');
+        }
+
+        BoundedCommand::run($session, null, static function () use ($session): void {
+            $session->pdo()->beginTransaction();
+        });
+
+        $session->enterTransaction();
+        $session->setRollbackScope($scope);
+    }
+
+    /**
+     * Roll back the transaction of a rollback scope, for RollbackScope::rollBack().
+     *
+     * @internal
+     *
+     * @throws LogicException               When the scope is no longer open, the coroutine has ended, or another
+     *                                      coroutine uses this database
+     * @throws MysqlQueryException          When MySQL refuses the rollback or takes longer than the item's timeout, or,
+     *                                      with SQLSTATE 25000, the server had ended the scope's transaction itself
+     * @throws TransactionCallbackException When an afterRollBack callback fails after the rollback, with every failure
+     */
+    public function rollBackScope(RollbackScope $scope): void
+    {
+        $session = $this->session;
+        // Another coroutine must leave this coroutine's scope as it is.
+        $session->assertOwned();
+
+        if ($session->rollbackScope() !== $scope) {
+            throw new LogicException('The rollback scope has already been rolled back.');
+        }
+
+        // A timeout closed the connection, which rolled everything back; otherwise the server may have committed the
+        // statements before a statement that commits implicitly.
+        $ended = !$session->aborted() && $session->transactionLost();
+
+        try {
+            if (!$session->aborted()) {
+                BoundedCommand::run($session, null, static function () use ($session): void {
+                    $pdo = $session->pdo();
+
+                    if ($pdo->inTransaction()) {
+                        $pdo->rollBack();
+                    }
+                });
+            }
+        } catch (MysqlQueryException $exception) {
+            // The transaction may still be open at the server, so the connection must not serve another coroutine.
+            $session->retire();
+
+            throw $exception;
+        } finally {
+            while (0 < $session->transactionLevel()) {
+                $session->leaveTransaction();
+            }
+
+            $session->setRollbackScope(null);
+            // As at the end of a coroutine, the callbacks of every level run, innermost first, however the rollback
+            // ended; a failure of the rollback itself takes precedence.
+            $failures = TransactionCallbacks::invoke($session->callbacks->abandon());
+        }
+
+        if ($ended) {
+            throw new MysqlQueryException(
+                'The MySQL server ended the rollback scope\'s transaction, such as on a deadlock or with a statement'
+                . ' that commits implicitly; what the scope ran before an implicit commit stays committed.',
+                '25000',
+                null,
+            );
+        }
+
+        if ([] !== $failures) {
+            throw new TransactionCallbackException(false, $failures);
+        }
     }
 
     /**
