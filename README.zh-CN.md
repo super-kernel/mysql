@@ -105,7 +105,7 @@ run(static function (): void {
 
 ```bash
 skernel build
-php bin/notes.php
+skernel php bin/notes.php
 ```
 
 它会打印 `Hello from MySQL`。

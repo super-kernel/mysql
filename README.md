@@ -105,7 +105,7 @@ Build the project and run the script:
 
 ```bash
 skernel build
-php bin/notes.php
+skernel php bin/notes.php
 ```
 
 It prints `Hello from MySQL`.
