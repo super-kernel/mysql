@@ -24,6 +24,12 @@ final class Identifier
     /** The characters of an unquoted MySQL identifier, which therefore never need escaping inside backticks */
     private const string SEGMENT = '[A-Za-z0-9_$\x{80}-\x{10FFFF}]+';
 
+    /** `column`, `table.column`, `table.*`, or `*` with an optional alias, capturing table, name, and alias */
+    private const string QUALIFIED_NAME_PATTERN = '/^(?:(' . self::SEGMENT . ')\.)?(' . self::SEGMENT . '|\*)(?:\s+AS\s+(' . self::SEGMENT . '))?\z/iu';
+
+    /** One name without a table: an alias, or a column of an insert */
+    private const string NAME_PATTERN = '/^' . self::SEGMENT . '\z/u';
+
     /**
      * Quote `column`, `table.column`, `table.*`, or `*`, each but the stars optionally followed by `AS alias`.
      *
@@ -31,10 +37,10 @@ final class Identifier
      */
     public static function quote(string $name): string
     {
-        $pattern = '/^(?:(' . self::SEGMENT . ')\.)?(' . self::SEGMENT . '|\*)'
-            . '(?:\s+AS\s+(' . self::SEGMENT . '))?\z/iu';
-
-        if (1 !== preg_match($pattern, trim($name), $parts) || ('*' === $parts[2] && isset($parts[3]))) {
+        if (
+            1 !== preg_match(self::QUALIFIED_NAME_PATTERN, trim($name), $parts)
+            || ('*' === $parts[2] && isset($parts[3]))
+        ) {
             throw new InvalidArgumentException(sprintf(
                 'The query builder takes "%s" for no MySQL name; write such SQL as an Expression.',
                 $name,
@@ -90,7 +96,7 @@ final class Identifier
      */
     public static function name(string $name): string
     {
-        if (1 !== preg_match('/^' . self::SEGMENT . '\z/u', $name)) {
+        if (1 !== preg_match(self::NAME_PATTERN, $name)) {
             throw new InvalidArgumentException(sprintf(
                 'The query builder takes "%s" for no MySQL name without a table; write such SQL as an Expression.',
                 $name,
